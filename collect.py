@@ -15,6 +15,7 @@ from datetime import datetime, timezone, timedelta
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SEED = os.path.join(HERE, "feeds.json")  # known company feeds, used when there is no state.json
+YC_SEED = os.path.join(HERE, "yc.json")  # a full read of YC pages, used until each page is re-read
 STATE, OUT = os.path.join(HERE, "state.json"), os.path.join(HERE, "jobs.json")
 YC = "https://raw.githubusercontent.com/yc-oss/api/main/companies/hiring.json"
 EXTRA = os.path.join(HERE, "extras.txt")
@@ -187,13 +188,14 @@ def classify(j):
                 level="Junior" if junior else "Senior" if senior else "Open")
 
 
+YC_GAP = 1.0  # seconds between requests: YC slows down servers that ask faster
 YCJ = "https://www.ycombinator.com"
 UNIT = dict(minute=1 / 1440, hour=1 / 24, day=1, month=30.4, year=365)
 
 
 def yc_page(path):
     """Jobs on one ycombinator.com page, with the true creation date."""
-    s = get(YCJ + path, 0.3, raw=True)
+    s = get(YCJ + path, YC_GAP, raw=True)
     m = re.search(r'data-page="([^"]+)"', s or "")
     if not m:
         return []
@@ -233,12 +235,6 @@ def yc_update(store, slugs, errors, lists=True):
             if j["url"] in old:
                 j["posted"] = old[j["url"]]["posted"]
         return {j["url"]: j for j in jobs}
-    with cf.ThreadPoolExecutor(4) as ex:
-        for s, jobs in ex.map(one, slugs):
-            if isinstance(jobs, Exception):
-                errors.append("yc:" + s)
-                continue
-            store[s] = dict(at=NOW.isoformat(timespec="minutes"), jobs=keep(store.get(s, {}).get("jobs", {}), jobs))
     for path in YC_LISTS if lists else []:
         try:
             for j in yc_page(path):
@@ -246,6 +242,12 @@ def yc_update(store, slugs, errors, lists=True):
                 c["jobs"].update(keep(c["jobs"], [j]))
         except Exception:
             errors.append("yc:" + path)
+    with cf.ThreadPoolExecutor(2) as ex:
+        for s, jobs in ex.map(one, slugs):
+            if isinstance(jobs, Exception):
+                errors.append("yc:" + s)
+                continue
+            store[s] = dict(at=NOW.isoformat(timespec="minutes"), jobs=keep(store.get(s, {}).get("jobs", {}), jobs))
 
 
 def norm(company, title):
@@ -321,13 +323,20 @@ def main():
             elif jobs:
                 found[s] = (f, jobs)
     store = st.setdefault("yc", {})
+    if os.path.exists(YC_SEED):
+        for s, v in json.load(open(YC_SEED)).items():
+            if v["at"] > store.get(s, {}).get("at", ""):
+                store[s] = v
     for s in [s for s in store if s not in comps]:
         del store[s]
     due = sorted(yc, key=lambda s: (store.get(s, {}).get("at", ""), -comps[s]["id"]))[:a.yc]
     for i in range(0, max(len(due), 1), 40):
         if i and time.time() - began > a.minutes * 60:
             break
+        before = len(errors)
         yc_update(store, due[i:i + 40], errors, lists=i == 0)
+        if len(errors) - before > 10:  # being refused: leave the rest for the next run
+            break
     created = {norm(j["company"], j["title"]): j["posted"] for c in store.values() for j in c["jobs"].values()}
     print(f'collected in {time.time() - began:.0f}s')
     rows, cut = [], NOW - timedelta(days=MAX_AGE)
@@ -367,7 +376,7 @@ def main():
     st["seen"] = {u: t for u, t in st["seen"].items() if iso(t) > NOW - timedelta(days=120)}
     st["runs"] += 1
     meta = dict(updated=NOW.isoformat(timespec="minutes"), companiesChecked=len(st["feeds"]), companiesHiring=len(yc), others=sum(1 for s, f in st["feeds"].items() if f and s.startswith("x-")),
-                feeds=sum(1 for f in st["feeds"].values() if f), ycRead=sum(1 for v in store.values() if v["at"]), hnThread=thread, errors=len(errors))
+                feeds=sum(1 for f in st["feeds"].values() if f), ycRead=sum(1 for v in store.values() if v["at"]), hnThread=thread, errors=len(errors), ycErrors=sum(e.startswith("yc:") for e in errors))
     if not rows:
         raise SystemExit("no jobs collected, keeping the previous jobs.json: %s" % errors[:5])
     for path, data in ((OUT, dict(meta=meta, jobs=rows)), (STATE, st)):
