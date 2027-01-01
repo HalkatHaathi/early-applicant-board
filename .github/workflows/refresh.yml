@@ -24,9 +24,7 @@ jobs:
           key: state-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: state-
       - name: Collect jobs
-        run: |
-          if [ -f state.json ]; then python3 collect.py --discover 20 --yc 750
-          else python3 collect.py --discover 2000 --yc 1500; fi
+        run: python3 -u collect.py --discover 40 --yc 750 --minutes 10
       - run: cp jobs.json site/
       - uses: actions/upload-pages-artifact@v5
         with:

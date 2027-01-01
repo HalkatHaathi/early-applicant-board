@@ -14,6 +14,7 @@ import urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone, timedelta
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+SEED = os.path.join(HERE, "feeds.json")  # known company feeds, used when there is no state.json
 STATE, OUT = os.path.join(HERE, "state.json"), os.path.join(HERE, "jobs.json")
 YC = "https://raw.githubusercontent.com/yc-oss/api/main/companies/hiring.json"
 EXTRA = os.path.join(HERE, "extras.txt")
@@ -220,7 +221,7 @@ YC_LISTS = ["/jobs", "/jobs/role/software-engineer", "/jobs/role/software-engine
             "/jobs/role/science/remote", "/jobs/role/product-manager", "/jobs/location/india", "/jobs/role/support/remote"]
 
 
-def yc_update(store, slugs, errors):
+def yc_update(store, slugs, errors, lists=True):
     """store: {slug: {"at": last read, "jobs": {url: job}}}. Keeps the first posted estimate."""
     def one(s):
         try:
@@ -238,7 +239,7 @@ def yc_update(store, slugs, errors):
                 errors.append("yc:" + s)
                 continue
             store[s] = dict(at=NOW.isoformat(timespec="minutes"), jobs=keep(store.get(s, {}).get("jobs", {}), jobs))
-    for path in YC_LISTS:
+    for path in YC_LISTS if lists else []:
         try:
             for j in yc_page(path):
                 c = store.setdefault(j["slug"], dict(at="", jobs={}))
@@ -283,9 +284,12 @@ def main():
     a = argparse.ArgumentParser()
     a.add_argument("--discover", type=int, default=150)
     a.add_argument("--yc", type=int, default=250)
+    a.add_argument("--minutes", type=float, default=12, help="stop reading YC company pages after this long")
     a = a.parse_args()
+    began = time.time()
     n = a.discover
-    st = json.load(open(STATE)) if os.path.exists(STATE) else {"feeds": {}, "seen": {}, "runs": 0}
+    st = json.load(open(STATE)) if os.path.exists(STATE) else {
+        "feeds": json.load(open(SEED)) if os.path.exists(SEED) else {}, "seen": {}, "runs": 0}
     comps = {c["slug"]: c for c in get(YC)}
     yc = list(comps)
     for line in open(EXTRA):
@@ -319,8 +323,13 @@ def main():
     store = st.setdefault("yc", {})
     for s in [s for s in store if s not in comps]:
         del store[s]
-    yc_update(store, sorted(yc, key=lambda s: (store.get(s, {}).get("at", ""), -comps[s]["id"]))[:a.yc], errors)
+    due = sorted(yc, key=lambda s: (store.get(s, {}).get("at", ""), -comps[s]["id"]))[:a.yc]
+    for i in range(0, max(len(due), 1), 40):
+        if i and time.time() - began > a.minutes * 60:
+            break
+        yc_update(store, due[i:i + 40], errors, lists=i == 0)
     created = {norm(j["company"], j["title"]): j["posted"] for c in store.values() for j in c["jobs"].values()}
+    print(f'collected in {time.time() - began:.0f}s')
     rows, cut = [], NOW - timedelta(days=MAX_AGE)
 
     def add(j, company, source, extra):
