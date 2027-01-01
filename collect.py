@@ -1,0 +1,372 @@
+"""Collect fresh startup jobs from public job feeds into jobs.json.
+
+Sources: YC companies marked as hiring (yc-oss list) -> their public Ashby,
+Greenhouse or Lever feed; the same companies' pages on YC's own job board;
+plus Hacker News "Who is hiring". YC's list shows when a post was last bumped,
+so this reads its real creation date instead.
+state.json remembers each company's feed and when each job was first seen.
+Usage: python3 -I collect.py [--discover N] [--yc N]
+  --discover: companies to look up for a public feed this run
+  --yc: YC company job pages to re-read this run, least recently read first
+"""
+import argparse, concurrent.futures as cf, hashlib, html, json, os, re, threading, time
+import urllib.error, urllib.parse, urllib.request
+from datetime import datetime, timezone, timedelta
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+STATE, OUT = os.path.join(HERE, "state.json"), os.path.join(HERE, "jobs.json")
+YC = "https://raw.githubusercontent.com/yc-oss/api/main/companies/hiring.json"
+EXTRA = os.path.join(HERE, "extras.txt")
+NOW = datetime.now(timezone.utc)
+MAX_AGE = 30  # days a job stays on the list
+gaps, locks = {}, {}
+guard = threading.Lock()
+
+
+def get(url, gap=0.1, raw=False):
+    """GET JSON, spacing requests per host. None on 404; raises on other errors."""
+    host = urllib.parse.urlsplit(url).netloc
+    with guard:
+        lock = locks.setdefault(host, threading.Lock())
+    for attempt in range(3):
+        with lock:
+            wait = gaps.get(host, 0) + gap - time.time()
+            if wait > 0:
+                time.sleep(wait)
+            gaps[host] = time.time()
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "job-tracker/1.0"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return r.read().decode("utf-8", "replace") if raw else json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            if e.code == 429 or e.code >= 500:
+                time.sleep(min(30, int(e.headers.get("Retry-After") or 3 * (attempt + 1))))
+                continue
+            raise
+        except (urllib.error.URLError, TimeoutError):
+            time.sleep(2)
+    raise RuntimeError("gave up: " + host)
+
+
+def text(s):
+    s = html.unescape(html.unescape(s or ""))
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", s)).strip()
+
+
+def iso(v):
+    if isinstance(v, (int, float)):
+        return datetime.fromtimestamp(v / 1000 if v > 1e11 else v, timezone.utc)
+    return datetime.fromisoformat(v.replace("Z", "+00:00")).astimezone(timezone.utc)
+
+
+def ashby(slug):
+    d = get(f"https://api.ashbyhq.com/posting-api/job-board/{slug}?includeCompensation=true")
+    if d is None:
+        return None
+    out = []
+    for j in d.get("jobs", []):
+        if j.get("isListed") is False or not j.get("publishedAt"):
+            continue
+        locs = [j.get("location") or ""] + [x.get("location", "") for x in j.get("secondaryLocations") or []]
+        out.append(dict(title=j["title"], loc=" / ".join(filter(None, locs)),
+                        remote=j.get("workplaceType") == "Remote", posted=iso(j["publishedAt"]),
+                        url=j.get("jobUrl"), desc=text(j.get("descriptionPlain")),
+                        pay=(j.get("compensation") or {}).get("compensationTierSummary"),
+                        type=j.get("employmentType")))
+    return out
+
+
+def greenhouse(slug):
+    d = get(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs?content=true")
+    if d is None:
+        return None
+    return [dict(title=j["title"], loc=(j.get("location") or {}).get("name", ""),
+                 remote="remote" in (j.get("location") or {}).get("name", "").lower(),
+                 posted=iso(j["first_published"]), url=j.get("absolute_url"),
+                 desc=text(j.get("content")), pay=None, type=None)
+            for j in d.get("jobs", []) if j.get("first_published")]
+
+
+def lever(slug):
+    d = get(f"https://api.lever.co/v0/postings/{slug}?mode=json")
+    if not isinstance(d, list):
+        return None
+    out = []
+    for j in d:
+        c, p = j.get("categories") or {}, j.get("salaryRange") or {}
+        pay = f"{p.get('currency','')} {p['min']:,}–{p['max']:,}" if p.get("min") and p.get("max") else None
+        out.append(dict(title=j["text"], loc=c.get("location", ""), remote=j.get("workplaceType") == "remote",
+                        posted=iso(j["createdAt"]), url=j.get("hostedUrl"),
+                        desc=text(j.get("descriptionPlain")) + " " + " ".join(text(x.get("content")) for x in j.get("lists") or []),
+                        pay=pay, type=c.get("commitment")))
+    return out
+
+
+FEEDS = {"ashby": ashby, "greenhouse": greenhouse, "lever": lever}
+
+
+def domain(c):
+    h = urllib.parse.urlsplit(c.get("website") or "").netloc.lower()
+    return h[4:] if h.startswith("www.") else h
+
+
+def slugs(c):
+    dom = domain(c)
+    raw = [c["slug"], dom.split(".")[0], re.sub(r"[^a-z0-9]+", "", c["name"].lower()),
+           re.sub(r"[^a-z0-9]+", "-", c["name"].lower()).strip("-")]
+    return [s for s in dict.fromkeys(raw) if len(s) > 2]
+
+
+def belongs(c, jobs):
+    """A feed slug can belong to an unrelated company: require its own name in the posts,
+    and for names that are ordinary single words, its web domain too."""
+    blob = " ".join(j["desc"] + " " + (j["url"] or "") for j in jobs)
+    dom = domain(c)
+    if dom and dom in blob.lower():
+        return True
+    name = c["name"].strip()
+    distinctive = bool(re.search(r"[ .\d]|[a-z][A-Z]", name))
+    return distinctive and name.lower() in blob.lower()
+
+
+def discover(c):
+    for s in slugs(c):
+        for ats, fn in FEEDS.items():
+            try:
+                jobs = fn(s)
+            except Exception:
+                return "error", None
+            if jobs and belongs(c, jobs):
+                return [ats, s], jobs
+    return None, None
+
+
+# ---- what fits: entry-level AI / software / forward deployed, India or open to India ----
+CORE = r"forward.deployed|\bfde\b|\bai\b|\bml\b|machine learning|llm|agent|applied|genai"
+SOFT = r"software|full.?stack|back.?end|front.?end|founding engineer|product engineer|solutions? engineer|implementation|deployment|member of technical staff|\bsde\b|\bswe\b|data engineer|python"
+JUNIOR = r"intern\b|internship|new.?grad|graduate|entry.level|junior|associate|early.career|\bsde.?1\b"
+SENIOR = r"senior|\bsr\b|staff|principal|\blead\b|head of|director|manager|\bvp\b|chief|sde.?[234]|architect"
+NOT_ENG = r"\bsales\b|business development|recruit|talent|account exec|sales dev|\bsdr\b|\bbdr\b|marketing|counsel|legal|finance|accountant|office|clinical|nurse|designer|attorney|customer success|mechanical|electrical|manufactur|technician"
+INDIA = r"india|bengaluru|bangalore|gurgaon|gurugram|mumbai|delhi|hyderabad|pune|chennai|noida"
+ELSEWHERE = r"\bus\b|\busa\b|u\.s\.|united states|canada|\buk\b|europe|\beu\b|\bemea\b|latam|north america|san francisco|new york|\bnyc\b|brazil|mexico"
+
+
+def classify(j):
+    t, d, loc = j["title"].lower(), j["desc"].lower(), j["loc"].lower()
+    core = re.search(CORE, t)
+    if re.search(NOT_ENG, t) or not (core or re.search(SOFT, t)):
+        return None
+    yrs = [int(x) for x in re.findall(r"(\d{1,2})\s*(?:\+|-\s*\d+|–\s*\d+)?\s*(?:years|yrs)(?:'|’)?\s+(?:of\s+)?(?:\w+\s+){0,4}?(?:experience|building|working|in\b)", d)]
+    yrs = min((y for y in yrs if y <= 15), default=None)
+    yrs = j["years"] if "years" in j else yrs
+    junior, senior = bool(re.search(JUNIOR, t)), bool(re.search(SENIOR, t))
+    if re.search(INDIA, loc):
+        where = "India"
+    elif j["remote"] or "remote" in loc:
+        where = "Remote, region limits" if re.search(ELSEWHERE, loc) or re.search(
+            r"(authorized to work in|must be (?:based|located) in) (?:the )?(?:us|u\.s|united states)", d) else "Remote"
+    else:
+        where = "On site"
+    no_visa = re.search(r"(no|not|unable to|cannot|can't|don't|won't)\b[^.]{0,40}(sponsor)|us citizen|u\.s\. citizen", d)
+    visa = "no" if no_visa else "yes" if re.search(r"(visa sponsorship|sponsor(?:s|ing)? (?:a |your )?visas?|we sponsor|will sponsor)", d) else None
+    # a company feed that says "remote" and names a country means remote within it
+    if where == "Remote" and j.get("desc") and "news.ycombinator" not in j["url"] and re.sub(
+            r"remote|global|anywhere|world\s?wide|international|apac|asia|[^a-z]", "", loc):
+        where = "Remote, region limits"
+    visa = j["visa"] if "visa" in j else visa
+    if visa == "open" and where == "Remote, region limits":
+        where = "Remote"
+    fit = (35 if core else 18) + (20 if junior else 0) - (30 if senior else 0)
+    fit += 10 if yrs is not None and yrs <= 1 else 0 if yrs is None else -6 * min(yrs, 6)
+    fit += {"India": 35, "Remote": 28, "Remote, region limits": 5, "On site": 0}[where]
+    fit += 12 if visa == "open" else 8 if visa == "yes" else -12 if visa == "no" and where != "India" else 0
+    return dict(fit=max(0, min(100, fit)), years=yrs, where=where, visa=visa,
+                level="Junior" if junior else "Senior" if senior else "Open")
+
+
+YCJ = "https://www.ycombinator.com"
+UNIT = dict(minute=1 / 1440, hour=1 / 24, day=1, month=30.4, year=365)
+
+
+def yc_page(path):
+    """Jobs on one ycombinator.com page, with the true creation date."""
+    s = get(YCJ + path, 0.3, raw=True)
+    m = re.search(r'data-page="([^"]+)"', s or "")
+    if not m:
+        return []
+    out = []
+    for p in json.loads(html.unescape(m[1]))["props"].get("jobPostings") or []:
+        a = re.search(r"(\d+) (minute|hour|day|month|year)", p.get("createdAt") or "")
+        days = int(a[1]) * UNIT[a[2]] if a else 0 if "minute" in (p.get("createdAt") or "") else None
+        if days is None or p.get("isIncomplete"):
+            continue
+        y = re.match(r"(\d+)\+", p.get("minExperience") or "")
+        v = p.get("visa") or ""
+        loc = re.sub(r"\bIN\b(?!, US)", "India", p.get("location") or "")
+        if re.search(r"\bindia\b", p["title"], re.I) and "India" not in loc:
+            loc = "India / " + loc
+        out.append(dict(title=p["title"].strip(), loc=loc, remote="Remote" in loc,
+                        posted=(NOW - timedelta(days=days)).isoformat(timespec="minutes"), url=YCJ + p["url"],
+                        pay=p.get("salaryRange") or None, type=p.get("type"),
+                        years=int(y[1]) if y else 0 if "new grads" in (p.get("minExperience") or "") else None,
+                        visa="open" if "not required" in v else "yes" if "sponsor" in v else "no" if "only" in v else None,
+                        slug=p["companyUrl"].split("/")[-1], company=p["companyName"]))
+    return out
+
+
+YC_LISTS = ["/jobs", "/jobs/role/software-engineer", "/jobs/role/software-engineer/remote", "/jobs/role/science",
+            "/jobs/role/science/remote", "/jobs/role/product-manager", "/jobs/location/india", "/jobs/role/support/remote"]
+
+
+def yc_update(store, slugs, errors):
+    """store: {slug: {"at": last read, "jobs": {url: job}}}. Keeps the first posted estimate."""
+    def one(s):
+        try:
+            return s, yc_page(f"/companies/{s}/jobs")
+        except Exception as e:
+            return s, e
+    def keep(old, jobs):
+        for j in jobs:
+            if j["url"] in old:
+                j["posted"] = old[j["url"]]["posted"]
+        return {j["url"]: j for j in jobs}
+    with cf.ThreadPoolExecutor(4) as ex:
+        for s, jobs in ex.map(one, slugs):
+            if isinstance(jobs, Exception):
+                errors.append("yc:" + s)
+                continue
+            store[s] = dict(at=NOW.isoformat(timespec="minutes"), jobs=keep(store.get(s, {}).get("jobs", {}), jobs))
+    for path in YC_LISTS:
+        try:
+            for j in yc_page(path):
+                c = store.setdefault(j["slug"], dict(at="", jobs={}))
+                c["jobs"].update(keep(c["jobs"], [j]))
+        except Exception:
+            errors.append("yc:" + path)
+
+
+def norm(company, title):
+    return re.sub(r"[^a-z0-9]+", "", (company + re.sub(r"[(\[].*?[)\]]", "", title)).lower())
+
+
+def hn():
+    u = get("https://hacker-news.firebaseio.com/v0/user/whoishiring.json")
+    for sid in u["submitted"][:6]:
+        s = get(f"https://hacker-news.firebaseio.com/v0/item/{sid}.json")
+        if "who is hiring" in (s.get("title") or "").lower():
+            break
+    else:
+        return [], None
+    with cf.ThreadPoolExecutor(8) as ex:
+        posts = list(ex.map(lambda k: get(f"https://hacker-news.firebaseio.com/v0/item/{k}.json", 0.03), s.get("kids", [])))
+    out = []
+    for p in posts:
+        if not p or p.get("deleted") or p.get("dead") or not p.get("text"):
+            continue
+        head = text(re.split(r"<p>", p["text"])[0])
+        parts = [x.strip() for x in re.split(r"\s*\|\s*", head) if x.strip()]
+        if len(parts) < 3 or re.search(r"seeking (work|freelance)|for hire", head, re.I):
+            continue
+        role = next((x for x in parts[1:] if re.search(CORE + "|" + SOFT + r"|engineer|developer", x, re.I)), None)
+        if not role:
+            continue
+        rest = [x for x in parts[1:] if x != role]
+        out.append(dict(company=re.sub(r"\s*\(?https?://\S+|\s*\(\s*\)", "", parts[0])[:60], title=role[:140],
+                        loc=" / ".join(rest)[:140], remote="remote" in head.lower(), posted=iso(p["time"]),
+                        url=f"https://news.ycombinator.com/item?id={p['id']}", desc=text(p["text"]), pay=None, type=None))
+    return out, s["title"]
+
+
+def main():
+    a = argparse.ArgumentParser()
+    a.add_argument("--discover", type=int, default=150)
+    a.add_argument("--yc", type=int, default=250)
+    a = a.parse_args()
+    n = a.discover
+    st = json.load(open(STATE)) if os.path.exists(STATE) else {"feeds": {}, "seen": {}, "runs": 0}
+    comps = {c["slug"]: c for c in get(YC)}
+    yc = list(comps)
+    for line in open(EXTRA):
+        p = [x.strip() for x in line.split("|")]
+        if len(p) == 3 and not line.startswith("#"):
+            comps.setdefault("x-" + p[2], dict(slug=p[2], name=p[0], website="https://" + p[1], id=0, team_size=10**6,
+                                               batch=None, one_liner=None, url=None))
+    errors, found = [], {}
+    # larger teams first: they are the ones likely to run a public job feed
+    todo = sorted(((s, c) for s, c in comps.items() if s not in st["feeds"]), key=lambda x: -(x[1].get("team_size") or 0))[:n]
+    known = [(s, f) for s, f in st["feeds"].items() if f and s in comps]
+    with cf.ThreadPoolExecutor(24) as ex:
+        for (key, c), (feed, jobs) in zip(todo, ex.map(lambda x: discover(x[1]), todo)):
+            if feed == "error":
+                errors.append(key)
+                continue
+            st["feeds"][key] = feed
+            if jobs:
+                found[key] = (feed, jobs)
+
+        def refresh(x):
+            try:
+                return x[0], x[1], FEEDS[x[1][0]](x[1][1])
+            except Exception as e:
+                return x[0], x[1], e
+        for s, f, jobs in ex.map(refresh, known):
+            if isinstance(jobs, Exception):
+                errors.append(s)
+            elif jobs:
+                found[s] = (f, jobs)
+    store = st.setdefault("yc", {})
+    for s in [s for s in store if s not in comps]:
+        del store[s]
+    yc_update(store, sorted(yc, key=lambda s: (store.get(s, {}).get("at", ""), -comps[s]["id"]))[:a.yc], errors)
+    created = {norm(j["company"], j["title"]): j["posted"] for c in store.values() for j in c["jobs"].values()}
+    rows, cut = [], NOW - timedelta(days=MAX_AGE)
+
+    def add(j, company, source, extra):
+        if not j["url"] or j["posted"] < cut:
+            return
+        k = classify(j)
+        if not k:
+            return
+        first = st["seen"].setdefault(j["url"], NOW.isoformat(timespec="minutes"))
+        rows.append(dict(id=hashlib.sha1(j["url"].encode()).hexdigest()[:16], company=company, title=j["title"], loc=j["loc"][:160],
+                         posted=j["posted"].isoformat(timespec="minutes"), firstSeen=first, url=j["url"],
+                         pay=j["pay"], type=j["type"], source=source, **k, **extra))
+    for s, (f, jobs) in found.items():
+        c = comps[s]
+        for j in jobs:
+            old = created.get(norm(c["name"], j["title"]))
+            old = old if old and iso(old) < j["posted"] - timedelta(days=7) else None
+            add(j, c["name"], f[0].capitalize(), dict(batch=c["batch"], size=c.get("team_size"), about=c.get("one_liner"), yc=c["url"], reposted=old))
+    have = {norm(r["company"], r["title"]) for r in rows}
+    for s, v in store.items():
+        c = comps.get(s)
+        for j in v["jobs"].values():
+            if c and norm(c["name"], j["title"]) not in have:
+                add(dict(j, desc="", posted=iso(j["posted"])), c["name"], "YC jobs",
+                    dict(batch=c["batch"], size=c.get("team_size"), about=c.get("one_liner"), yc=c["url"], reposted=None))
+    thread = None
+    try:
+        posts, thread = hn()
+        for j in posts:
+            add(j, j["company"], "Hacker News", dict(batch=None, size=None, about=None, yc=None, reposted=None))
+    except Exception as e:
+        errors.append("hackernews: " + str(e))
+    rows = list({r["id"]: r for r in rows}.values())
+    rows.sort(key=lambda r: r["posted"], reverse=True)
+    st["seen"] = {u: t for u, t in st["seen"].items() if iso(t) > NOW - timedelta(days=120)}
+    st["runs"] += 1
+    meta = dict(updated=NOW.isoformat(timespec="minutes"), companiesChecked=len(st["feeds"]), companiesHiring=len(yc), others=sum(1 for s, f in st["feeds"].items() if f and s.startswith("x-")),
+                feeds=sum(1 for f in st["feeds"].values() if f), ycRead=sum(1 for v in store.values() if v["at"]), hnThread=thread, errors=len(errors))
+    if not rows:
+        raise SystemExit("no jobs collected, keeping the previous jobs.json: %s" % errors[:5])
+    for path, data in ((OUT, dict(meta=meta, jobs=rows)), (STATE, st)):
+        with open(path + ".tmp", "w") as fh:
+            json.dump(data, fh, ensure_ascii=False, indent=0)
+        os.replace(path + ".tmp", path)
+    print(json.dumps(meta), len(rows), "jobs;", errors[:8])
+
+
+if __name__ == "__main__":
+    main()
