@@ -72,4 +72,4 @@ const LIVE = (() => {
   }
   return { setRules, classify, check, read };
 })();
-if (typeof module !== 'undefined') module.exports = LIVE;
+export default LIVE;

@@ -281,7 +281,6 @@ def mindcase(key):
         return [], charged
     out = []
     rows = call(f"/jobs/{job['job_id']}/download?format=json")
-    print("linkedin fields:", {k: (type(v).__name__, len(str(v))) for k, v in rows[0].items()})
     for r in rows:
         if not (r.get("jobUrl") and r.get("jobTitle") and r.get("companyName") and r.get("postedAt")):
             continue
@@ -290,6 +289,8 @@ def mindcase(key):
         out.append(dict(title=r["jobTitle"].strip(), company=r["companyName"].strip(), remote=remote,
                         loc=", ".join(filter(None, [r.get("city") or r.get("metro"), "India"])) + (" / Remote" if remote else ""),
                         posted=iso(r["postedAt"]).isoformat(timespec="minutes"), url=r["jobUrl"],
+                        desc=text(r.get("description") or ""),
+                        apply=r["applyUrl"] if re.match(r"https://(?!([\w-]+\.)?linkedin\.com)", r.get("applyUrl") or "") else None,
                         applicants=int(n) if str(n).isdigit() else None))
     return out, charged
 
@@ -429,7 +430,7 @@ def main():
         c = comps.get(s)
         for j in v["jobs"].values():
             if c and norm(c["name"], j["title"]) not in have:
-                add(dict(j, desc="", posted=iso(j["posted"])), c["name"], "YC jobs",
+                add(dict(j, desc=j.get("desc") or "", posted=iso(j["posted"])), c["name"], "YC jobs",
                     dict(batch=c["batch"], size=c.get("team_size"), about=c.get("one_liner"), yc=c["url"], reposted=None))
     thread = None
     try:
@@ -443,12 +444,12 @@ def main():
     have = {norm(r["company"], r["title"]) for r in rows}
     for j in box["jobs"]:
         if norm(j["company"], j["title"]) not in have:
-            add(dict(j, desc="", posted=iso(j["posted"]), pay=None, type=None), j["company"], "LinkedIn",
+            add(dict(j, desc=j.get("desc") or "", posted=iso(j["posted"]), pay=None, type=None), j["company"], "LinkedIn",
                 dict(batch=None, size=None, about=None, yc=None, reposted=None))
     for r in rows:  # also fills in jobs found elsewhere that are on LinkedIn under the same company and title
         j = counts.get(norm(r["company"], r["title"]))
         if j:
-            r.update(applicants=j["applicants"], was=j.get("was"), countAt=box["at"], linkedin=j["url"])
+            r.update(applicants=j["applicants"], was=j.get("was"), countAt=box["at"], linkedin=j["url"], apply=j.get("apply"))
     rows = list({r["id"]: r for r in rows}.values())
     rows.sort(key=lambda r: r["posted"], reverse=True)
     st["seen"] = {u: t for u, t in st["seen"].items() if iso(t) > NOW - timedelta(days=120)}
