@@ -9,8 +9,8 @@ export type Mark = { status?: 'applied' | 'skip' | null; at?: string; count?: nu
 export type Marks = Record<string, Mark>
 export type Filters = { role: string; kind: string; off: string[]; yc: boolean; where: string; level: string; age: string; sort: string; show: string; q: string }
 export const BOARDS = ['LinkedIn', 'YC jobs', 'Ashby', 'Greenhouse', 'Lever', 'Hacker News']
-export const START: Filters = { role: 'tech', kind: 'ok', off: [], yc: false, where: 'me', level: 'ok', age: 'any', sort: 'new', show: 'todo', q: '' }
-export const KEY = 'board-filters-3', MARKS = 'board-marks'
+export const START: Filters = { role: 'tech', kind: 'ok', off: [], yc: false, where: 'me', level: 'ok', age: '30', sort: 'new', show: 'todo', q: '' }
+export const KEY = 'board-filters-4', MARKS = 'board-marks'
 
 export const load = <T extends object>(k: string, d: T): T => { try { return { ...d, ...JSON.parse(localStorage.getItem(k) || '{}') } } catch { return { ...d } } }
 export const store = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)); return true } catch { return false } }
@@ -34,14 +34,14 @@ export function parseCount(s: string) {
 const roles = new WeakMap<object, string>()
 export const roleOf = (j: Pick<Job, 'company' | 'title'>) => { let r = roles.get(j); if (r === undefined) roles.set(j, r = (j.company + '|' + j.title).toLowerCase().replace(/[^\p{L}\p{N}|+#]+/gu, ' ').trim()); return r }
 
-export const passes = (j: Job, f: Filters, anyBoard = false) => (f.age === 'any' || hours(j) <= +f.age * 24)
+export const passes = (j: Job, f: Filters, anyBoard = false) => hours(j) <= +f.age * 24
   && (f.kind === 'all' || j.kind !== 'other')
   && (anyBoard || !f.off.includes(j.source)) && (!f.yc || !!j.batch)
   && (f.where === 'all' || (f.where === 'me' ? j.where === 'India' || j.where === 'Remote' || j.visa === 'yes' || j.visa === 'open' : f.where === 'India' ? j.where === 'India' : j.where === 'India' || j.where === 'Remote'))
   && (f.level === 'all' || (f.level === 'Junior' ? j.level === 'Junior' : j.level !== 'Senior' && !((j.years ?? 0) >= 4)))
   && (!f.q.trim() || [j.company, j.title, j.loc, j.about].join(' ').toLowerCase().includes(f.q.trim().toLowerCase()))
 
-export type Sources = { linkedin: string | null; all?: number; companiesHiring: number; ycJobs?: number; ycOldest?: string | null; feeds: number; boards?: number; boardsRead?: number; boardsOldest?: string | null; perSource?: Record<string, number> }
+export type Sources = { linkedin: string | null; all?: number; companiesHiring: number; ycOldest?: string | null; feeds: number; boards?: number; boardsRead?: number; boardsOldest?: string | null; perSource?: Record<string, number> }
 export type Data = { jobs: Job[]; every?: boolean; meta?: Sources; updated: string | null; checked: { at: number; failed: number } | null }
 type Live = { rules: Record<string, string>; feeds: unknown[] }
 let live: Live | null = null

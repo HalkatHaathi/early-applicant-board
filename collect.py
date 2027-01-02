@@ -24,6 +24,7 @@ EXTRA = os.path.join(HERE, "extras.txt")
 NOW = datetime.now(timezone.utc)
 MORE = os.path.join(HERE, "more.json")  # roles outside AI and software, loaded by the page only when asked for
 BOARDS = os.path.join(HERE, "boards.txt")  # thousands of other companies' boards, read in turns
+MAX_AGE = 30  # days a job stays on the list
 SWEEP = 90  # minutes in which every YC page and every board in boards.txt should be read once
 gaps, locks = {}, {}
 guard = threading.Lock()
@@ -219,8 +220,8 @@ def boards_update(wide, minutes, errors, deadline):
         try:
             out, fresh = [], 0
             for j in (light(slug) if ats == "greenhouse" else FEEDS[ats](slug) or []):
-                k = classify(j)
-                if not j["url"] or not k or k["where"] not in ("India", "Remote"):
+                k = classify(j) if j["url"] and j["posted"] >= NOW - timedelta(days=MAX_AGE) else None
+                if not k or k["where"] not in ("India", "Remote"):
                     continue
                 if ats == "greenhouse":
                     if j["url"] in old and old[j["url"]]["title"] == j["title"] and not old[j["url"]].get("brief"):
@@ -494,10 +495,10 @@ def main():
     created = {norm(j["company"], j["title"]): j["posted"] for c in store.values() for j in c["jobs"].values()}
     names = sweep.result()
     print(f'collected in {time.time() - began:.0f}s')
-    rows, more = [], []  # a job stays for as long as its source lists it
+    rows, more, cut = [], [], NOW - timedelta(days=MAX_AGE)
 
     def add(j, company, source, extra):
-        if not j["url"]:
+        if not j["url"] or j["posted"] < cut:
             return
         k = j.get("k") or classify(j, every=True)
         row = dict(id=hashlib.sha1(j["url"].encode()).hexdigest()[:16], company=company, title=j["title"], loc=j["loc"][:160],
@@ -547,7 +548,7 @@ def main():
     full = lambda name: sum(r["source"] == name for r in rows + more)
     st["runs"] += 1
     meta = dict(updated=NOW.isoformat(timespec="minutes"), companiesChecked=len(st["feeds"]), companiesHiring=len(yc), others=sum(1 for s, f in st["feeds"].items() if f and s.startswith("x-")),
-                feeds=sum(1 for f in st["feeds"].values() if f), ycRead=sum(1 for v in store.values() if v["at"]), hnThread=thread, linkedin=box["at"], all=len(rows) + len(more), ycJobs=sum(len(v["jobs"]) for v in store.values()), ycOldest=oldest({s: v for s, v in store.items() if v["at"]}, len(yc)),
+                feeds=sum(1 for f in st["feeds"].values() if f), ycRead=sum(1 for v in store.values() if v["at"]), hnThread=thread, linkedin=box["at"], all=len(rows) + len(more), ycOldest=oldest({s: v for s, v in store.items() if v["at"]}, len(yc)),
                 boards=len(names), boardsRead=len(wide), boardsOldest=oldest(wide, len(names)), perSource={n: full(n) for n in ("LinkedIn", "YC jobs", "Ashby", "Greenhouse", "Lever", "Hacker News")}, errors=len(errors), ycErrors=sum(e.startswith("yc:") for e in errors))
     if not rows:
         raise SystemExit("no jobs collected, keeping the previous jobs.json: %s" % errors[:5])

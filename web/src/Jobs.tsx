@@ -36,10 +36,11 @@ function FilterPanel({ f, setF, counts, totals, meta, prefix }: { meta?: Sources
     {radio('where', 'Where', [['me', 'Open to you', 'India, remote, or abroad with a visa route'], ['open', 'India or remote'], ['India', 'India'], ['all', 'Anywhere']])}
     {radio('level', 'Level', [['ok', 'Not senior', 'Hides roles asking for 4 or more years'], ['Junior', 'Intern or junior'], ['all', 'All levels']])}
     <fieldset><legend className="mb-2 text-sm font-semibold">Posted within</legend>
-      <ToggleGroup type="single" variant="outline" value={f.age} onValueChange={v => v && setF(o => ({ ...o, age: v }))} className="w-full bg-background" aria-label="Posted within">{[['1', '24h'], ['3', '3d'], ['7', '7d'], ['30', '30d'], ['any', 'Any']].map(([v, t]) => <ToggleGroupItem key={v} value={v} className="flex-1 px-1 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground">{t}</ToggleGroupItem>)}</ToggleGroup></fieldset>
+      <ToggleGroup type="single" variant="outline" value={f.age} onValueChange={v => v && setF(o => ({ ...o, age: v }))} className="w-full bg-background" aria-label="Posted within">{[['1', '24h'], ['3', '3d'], ['7', '7d'], ['30', '30d']].map(([v, t]) => <ToggleGroupItem key={v} value={v} className="flex-1 data-[state=on]:bg-primary data-[state=on]:text-primary-foreground">{t}</ToggleGroupItem>)}</ToggleGroup></fieldset>
     {radio('kind', 'LinkedIn companies', [['ok', 'Startups and product companies'], ['all', 'All companies', 'Adds IT services, staffing, banks and large firms']])}
     {meta?.perSource && <section className="grid gap-1 text-[13px] text-muted-foreground"><h3 className="text-sm font-semibold text-foreground">What’s covered</h3>
-      <p>{num(meta.ycJobs)} open jobs at {num(meta.companiesHiring)} YC companies{meta.ycOldest && `, each page read in the last ${short(hours({ posted: meta.ycOldest } as Job))}`}.</p>
+      <p>Jobs posted in the last 30 days.</p>
+      <p>{num(meta.companiesHiring)} YC companies, all roles{meta.ycOldest && `, each page read in the last ${short(hours({ posted: meta.ycOldest } as Job))}`}.</p>
       <p>{num(meta.feeds)} startup boards, all roles, read at every refresh.</p>
       <p>{num(meta.boardsRead)} of {num(meta.boards)} more Ashby, Greenhouse and Lever boards, AI and software roles in India or remote{meta.boardsOldest && `, each read in the last ${short(hours({ posted: meta.boardsOldest } as Job))}`}.</p>
       <p>{num(meta.perSource.LinkedIn)} LinkedIn AI jobs in India, updated once a day.</p></section>}
