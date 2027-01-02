@@ -1,7 +1,6 @@
 name: Refresh job board
 on:
-  schedule:
-    - cron: "2-59/5 * * * *"   # every 5 minutes, GitHub's minimum; it often starts late or skips runs
+  # started from outside by a scheduler (see README); GitHub's own schedule skipped nearly every run
   workflow_dispatch:
     inputs:
       linkedin_hours:

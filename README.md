@@ -1,8 +1,8 @@
 # Early applicant board
 
-Fresh AI and software jobs at startups, newest first. A GitHub Actions schedule asks for a `collect.py` run every 5 minutes (GitHub's minimum) and builds the page in `web/` (React, shadcn/ui) and publishes it to GitHub Pages. GitHub often delays or skips scheduled runs, so the open page also checks the Ashby, Greenhouse and Lever feeds itself, about every 10 minutes.
+Fresh AI and software jobs at startups, newest first. An outside scheduler (cron-job.org) starts the "Refresh job board" workflow every few minutes. It runs `collect.py` and builds the page in `web/` (React, shadcn/ui) and publishes it to GitHub Pages. GitHub's own schedule skipped nearly every run, so it isn't used. The open page also checks the Ashby, Greenhouse and Lever feeds itself, about every 10 minutes.
 
-- Setup: in Settings > Pages, set Source to "GitHub Actions", then run "Refresh job board" once from the Actions tab. Each run reads YC's main job lists and 8 to 240 company pages, more when the last run was long ago. GitHub turns the schedule off after 60 days without a commit; re-enable it in the Actions tab.
+- Setup: in Settings > Pages, set Source to "GitHub Actions", then run "Refresh job board" once from the Actions tab. Each run reads YC's main job lists and 8 to 240 company pages, more when the last run was long ago. To start it on a schedule, have a service such as cron-job.org send `POST https://api.github.com/repos/<owner>/<repo>/actions/workflows/refresh.yml/dispatches` with the body `{"ref":"main"}` and the header `Authorization: Bearer <token>`. The token is a fine-grained one for this repository only, with Actions read and write. Refreshes stop when it expires.
 - Add startups: one line each in `extras.txt`.
 - Applied, skipped and applicant counts are kept in your browser only.
 - Sources: YC's job pages, public Ashby, Greenhouse and Lever feeds, and Hacker News "Who is hiring". LinkedIn itself is not read.
