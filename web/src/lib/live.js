@@ -6,7 +6,7 @@ const LIVE = (() => {
   const setRules = r => { for (const k in r) rx[k] = new RegExp(r[k]); };
 
   function classify(j) {
-    const t = j.title.toLowerCase(), d = (j.desc || '').toLowerCase(), loc = (j.loc || '').toLowerCase();
+    const t = j.title.toLowerCase(), d = (j.desc || '').toLowerCase().replaceAll('*', ''), loc = (j.loc || '').toLowerCase();
     const core = has('CORE', t);
     if (has('NOT_ENG', t) || !(core || has('SOFT', t))) return null;
     const all = (r, s) => [...s.matchAll(r)].map(m => +m[1]);

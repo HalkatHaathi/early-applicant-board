@@ -161,7 +161,7 @@ ELSEWHERE = r"\bus\b|\busa\b|u\.s\.|united states|canada|\buk\b|europe|\beu\b|\b
 
 
 def classify(j):
-    t, d, loc = j["title"].lower(), j["desc"].lower(), j["loc"].lower()
+    t, d, loc = j["title"].lower(), j["desc"].lower().replace("*", ""), j["loc"].lower()
     core = re.search(CORE, t)
     if re.search(NOT_ENG, t) or not (core or re.search(SOFT, t)):
         return None

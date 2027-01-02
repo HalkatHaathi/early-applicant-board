@@ -442,6 +442,9 @@ def linkedin_text(url):
     key, f = read("settings.json", {}).get("mindcase"), HOME / "linkedin.json"
     if not key:
         return None
+    known = read("linkedin.json", {}).get(url)
+    if known:  # a description hardly ever changes, so there is no need to wait for a new download
+        return known
     with LINKEDIN:
         if not f.is_file() or time.time() - f.stat().st_mtime > 43200:
             base = "https://api.mindcase.co/v1"
@@ -680,6 +683,7 @@ class Handler(BaseHTTPRequestHandler):
             if key and not re.fullmatch(r"[\w.-]{10,200}", key):
                 raise Trouble("That does not look like a Mindcase key.")
             write("settings.json", {"mindcase": key})
+            threading.Thread(target=linkedin_text, args=("",), daemon=True).start()  # takes up to a minute, so it starts now
             return None
         if path == "/api/forget":
             with LOCK:
@@ -761,6 +765,7 @@ def main():
         server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     except OSError:
         sys.exit(f"Port {PORT} is busy. The helper may already be running: http://localhost:{PORT}")
+    threading.Thread(target=linkedin_text, args=("",), daemon=True).start()  # LinkedIn descriptions, ready before they are needed
     for i, d in drafts.items():
         if d["status"] == "queued":
             POOL.submit(tailor, i)
