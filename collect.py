@@ -280,7 +280,9 @@ def mindcase(key):
     if not job.get("row_count"):
         return [], charged
     out = []
-    for r in call(f"/jobs/{job['job_id']}/download?format=json"):
+    rows = call(f"/jobs/{job['job_id']}/download?format=json")
+    print("linkedin fields:", {k: (type(v).__name__, len(str(v))) for k, v in rows[0].items()})
+    for r in rows:
         if not (r.get("jobUrl") and r.get("jobTitle") and r.get("companyName") and r.get("postedAt")):
             continue
         remote = "remote" in str(r.get("workplaceType") or "").lower()
@@ -297,7 +299,7 @@ def linkedin(st, errors):
     key, box = os.environ.get("MINDCASE_API_KEY"), st.setdefault("linkedin", {"at": None, "jobs": []})
     if not key:
         return box
-    if box["at"] and NOW - iso(box["at"]) < timedelta(hours=3) or box.get("charged"):
+    if box["at"] and NOW - iso(box["at"]) < timedelta(hours=float(os.environ.get("LINKEDIN_HOURS") or 3)) or box.get("charged"):
         return box
     try:
         jobs, charged = mindcase(key)

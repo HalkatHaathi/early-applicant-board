@@ -3,6 +3,10 @@ on:
   schedule:
     - cron: "2-59/5 * * * *"   # every 5 minutes, GitHub's minimum; it often starts late or skips runs
   workflow_dispatch:
+    inputs:
+      linkedin_hours:
+        description: Re-read the LinkedIn list if it is older than this many hours
+        default: "3"
 permissions:
   contents: read
 concurrency:
@@ -26,6 +30,7 @@ jobs:
       - name: Collect jobs
         env:
           MINDCASE_API_KEY: ${{ secrets.MINDCASE_API_KEY }}
+          LINKEDIN_HOURS: ${{ inputs.linkedin_hours }}
         run: python3 -u collect.py --discover 5 --minutes 6
       - run: cp jobs.json live.json site/
       - uses: actions/upload-pages-artifact@v5
