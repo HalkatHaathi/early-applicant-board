@@ -350,7 +350,7 @@ For each field that you can answer, return its id and its values (one value, or 
 
 Sources, in this order: the person's saved answers, then the resume and contact details. Use nothing else.
 - For a field with options, each value must be copied exactly from its options.
-- Never guess. Leave these for the person unless a saved answer covers them: work authorization, visa sponsorship, salary, notice period, start date, relocation, home address, date of birth, age, how they heard about the job, references, and anything about gender, pronouns, race, religion, disability, veteran status or health.
+- Never guess. Leave these for the person unless a saved answer covers that exact question (never work one out from another answer, or from where they live): work authorization, visa sponsorship, citizenship, country of employment, work location, office choice, preferred name, salary, notice period, start date, relocation, home address, date of birth, age, how they heard about the job, references, and anything about gender, pronouns, race, religion, disability, veteran status or health.
 - Always leave agreements, consents, certifications, signatures and marketing opt-ins for the person.
 - Current company or title: only if the latest job has no end date or says present. Otherwise leave it.
 - Phone and email exactly as given. If a country code has its own field, still give the full number.
@@ -435,8 +435,9 @@ def fill(job_id, fresh):
                     left.append({"label": "Resume", "why": "Check that your PDF is attached. The page doesn’t show its name.", "required": True})
             elif cv:
                 done.append({"label": "Resume", "value": cv["value"], "written": False})
-            left += [{"label": f["label"][:120] or "File", "why": "Attach this file yourself if you want to."} for f in files if f is not cv and f["required"]]
+            left += [{"label": f["label"][:120] or "File", "why": "Attach this file yourself if you want to."} for f in files if f is not cv and f["required"] and not re.search(r"auto.?fill|parse", f["label"], re.I)]
             form.read_choices()
+            before = {} if fresh else {(x["label"], x["value"]): x for x in (d.get("apply") or {}).get("filled") or []}
             ask_for = [f for f in form.fields if f["kind"] != "file" and not f["value"]]
             kept = [{"label": f["label"], "value": f["value"], "written": False, "site": f["id"] in site} for f in form.fields if f["kind"] != "file" and f["value"]]
             if not form.fields or not cv and len(ask_for) + len(kept) < 3:
@@ -454,7 +455,8 @@ def fill(job_id, fresh):
                 f, values = by.get(a["id"]), [v.strip() for v in a["values"] if v.strip()]
                 if not f or not values or a["id"] in why:
                     continue
-                if SENSITIVE.search(f["label"] + " " + " ".join(f.get("options") or [])[:2000]) and not any(SENSITIVE.search(x["question"]) for x in saved):
+                topics = {m.group(1).lower()[:5] for m in SENSITIVE.finditer(f["label"] + " " + " ".join(f.get("options") or [])[:2000])}
+                if topics and not topics & {m.group(1).lower()[:5] for x in saved for m in SENSITIVE.finditer(x["question"])}:
                     why[a["id"]] = "Personal, so it’s yours to answer or skip."
                     continue
                 if f["kind"] == "check" or AGREE.search(f["label"]):  # agreements are the person's own to tick
@@ -469,6 +471,10 @@ def fill(job_id, fresh):
                     done.append({"label": f["label"], "value": ", ".join(values), "written": a["written"]})
                 else:
                     why[a["id"]] = f"The form did not accept “{values[0][:60]}”."
+            for x in kept:  # a draft stays marked as a draft when the form is filled again
+                old = next((o for (label, value), o in before.items() if label == x["label"] and value.split(",")[0] == x["value"].split(",")[0]), None)
+                if old:
+                    x.update(written=old["written"], site=bool(old.get("site")))
             left += [{"label": f["label"], "why": why.get(i) or "No answer found.", "required": f["required"]} for i, f in by.items() if f["required"] or i in why]
             form.c.js(form.s, "scrollTo({top: 0})")
             note_apply(job_id, status="ready", filled=done + kept, left=left, url=form.url, at=time.time())

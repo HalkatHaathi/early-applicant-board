@@ -21,7 +21,7 @@ FIND = r"""(() => {
     let p = e.parentElement; while (p && !items.every(i => p.contains(i))) p = p.parentElement;
     for (let i = 0; p && i < 4; i++, p = p.parentElement) { const l = [...p.querySelectorAll('legend, label, [class*="label" i], [class*="question" i], h3, h4, p')].find(x => !items.some(i => x.contains(i) || [...(i.labels || [])].includes(x)) && clean(x.textContent)); if (l) return clean(l.textContent).slice(0, 400) } return clean(e.name) };
   // a red star is often drawn by the style sheet only
-  const star = e => { let p = e.parentElement; for (let i = 0; p && i < 6; i++, p = p.parentElement) { const ls = [...p.querySelectorAll('label, legend, [class*="label" i], [class*="question" i]')].filter(l => !l.contains(e) && clean(l.textContent)); const l = [...(e.labels || [])].find(x => p.contains(x) && !/radio|checkbox/.test(e.type)) || ls[0]; if (l) return /(^|[\s_-])required/i.test(l.className) || ['::after', '::before'].some(x => /[*✱]/.test(getComputedStyle(l, x).content)) } return false };
+  const star = e => { let p = e.parentElement; for (let i = 0; p && i < 6; i++, p = p.parentElement) { const ls = [...p.querySelectorAll('label, legend, [class*="label" i], [class*="question" i]')].filter(l => !l.contains(e) && !/radio|checkbox/.test(l.control?.type) && clean(l.textContent)); const l = [...(e.labels || [])].find(x => p.contains(x) && !/radio|checkbox/.test(e.type)) || ls[0]; if (l) return /(^|[\s_-])required/i.test(l.className) || ['::after', '::before'].some(x => /[*✱]/.test(getComputedStyle(l, x).content)) } return false };
   const must = (e, l) => star(e) || e.required || e.getAttribute('aria-required') === 'true' || /\*\s*$|\(required\)/i.test(l);
   for (const d of docs) {
     for (const e of d.querySelectorAll('input, textarea, select, [role=combobox], [contenteditable=true]')) {
@@ -33,7 +33,7 @@ FIND = r"""(() => {
       if (type === 'radio' || type === 'checkbox') {
         const all = e.name ? [...d.querySelectorAll(`input[type=${type}]`)].filter(x => x.name === e.name && x.form === e.form && shown(x)) : [e];
         const items = all.length > 1 ? all : type === 'checkbox' ? [...(e.closest('fieldset, [role=group]')?.querySelectorAll('input[type=checkbox]') || [e])].filter(shown) : [e];
-        items.forEach(x => used.add(x)); const opts = items.map(x => own(x) || clean(x.parentElement.textContent) || x.value), l = items.length > 1 ? group(e, items) : opts[0];
+        items.forEach(x => used.add(x)); const opts = items.map(x => own(x) || clean(x.parentElement.textContent) || x.value), l = items.length > 1 ? group(e, items) : clean([opts[0].length < 25 ? group(e, items) : '', opts[0]].filter((x, i, a) => x && a.indexOf(x) === i).join(': '));
         items.forEach(x => { x.dataset.eabGroup = tag(items[0]) });
         out.push({ n: tag(items[0]), kind: type === 'radio' ? 'radio' : items.length > 1 ? 'checks' : 'check', label: l, options: opts, value: items.filter(x => x.checked).map((x, i) => opts[items.indexOf(x)]).join(', '), required: must(e, l) }); continue }
       const l = label(e), combo = e.getAttribute('role') === 'combobox' || e.getAttribute('aria-autocomplete') === 'list';

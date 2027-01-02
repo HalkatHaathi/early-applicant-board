@@ -18,4 +18,6 @@ Fresh AI and software jobs at startups, newest first. A GitHub Actions schedule 
 
 It uses Claude Sonnet 5.6. Set `BOARD_MODEL` to use another model.
 
-Your resume, profile and tailored versions are stored in `~/.early-applicant-board`, never in this repository. Employers, titles, dates and skills are copied from your profile, and any number that is not in your original line is flagged. Nothing is ever sent to a company for you.
+Your resume, profile and tailored versions are stored in `~/.early-applicant-board`, never in this repository. Employers, titles, dates and skills are copied from your profile, and any number that is not in your original line is flagged. 
+
+For an approved resume, "Fill application" opens the company's form in a Chrome window, fills in what your profile and saved answers cover, and attaches the PDF. It never presses submit: you check the form and send it. Some sites receive the PDF as soon as it is attached. LinkedIn is not filled, because it does not allow tools to do that.
