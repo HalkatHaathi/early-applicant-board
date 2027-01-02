@@ -2,5 +2,6 @@ state.json
 jobs.json
 __pycache__/
 live.json
+more.json
 site/
 node_modules/

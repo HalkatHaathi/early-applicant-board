@@ -3,14 +3,14 @@ import LIVE from './live.js'
 export type Job = {
   id: string; company: string; title: string; loc: string; posted: string; url: string; source: string; fit: number; years: number | null
   where: string; visa: string | null; level: string; pay?: string | null; batch?: string | null; size?: number | null; about?: string | null
-  reposted?: string | null; live?: boolean; applicants?: number | null; was?: number | null; countAt?: string; linkedin?: string; apply?: string | null
+  reposted?: string | null; live?: boolean; kind?: 'startup' | 'product' | 'other'; applicants?: number | null; was?: number | null; countAt?: string; linkedin?: string; apply?: string | null
 }
 export type Mark = { status?: 'applied' | 'skip' | null; at?: string; count?: number | null; label?: string | null; countAt?: string | null; was?: { label: string } | null }
 export type Marks = Record<string, Mark>
-export type Filters = { off: string[]; yc: boolean; where: string; level: string; age: string; sort: string; show: string; q: string }
+export type Filters = { role: string; kind: string; off: string[]; yc: boolean; where: string; level: string; age: string; sort: string; show: string; q: string }
 export const BOARDS = ['LinkedIn', 'YC jobs', 'Ashby', 'Greenhouse', 'Lever', 'Hacker News']
-export const START: Filters = { off: [], yc: false, where: 'me', level: 'ok', age: '30', sort: 'new', show: 'todo', q: '' }
-export const KEY = 'board-filters-2', MARKS = 'board-marks'
+export const START: Filters = { role: 'tech', kind: 'ok', off: [], yc: false, where: 'me', level: 'ok', age: 'any', sort: 'new', show: 'todo', q: '' }
+export const KEY = 'board-filters-3', MARKS = 'board-marks'
 
 export const load = <T extends object>(k: string, d: T): T => { try { return { ...d, ...JSON.parse(localStorage.getItem(k) || '{}') } } catch { return { ...d } } }
 export const store = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)); return true } catch { return false } }
@@ -31,28 +31,38 @@ export function parseCount(s: string) {
 }
 
 /** The same role is often posted once per city. Those show as one job. */
-export const roleOf = (j: Pick<Job, 'company' | 'title'>) => (j.company + '|' + j.title).toLowerCase().replace(/[^\p{L}\p{N}|+#]+/gu, ' ').trim()
+const roles = new WeakMap<object, string>()
+export const roleOf = (j: Pick<Job, 'company' | 'title'>) => { let r = roles.get(j); if (r === undefined) roles.set(j, r = (j.company + '|' + j.title).toLowerCase().replace(/[^\p{L}\p{N}|+#]+/gu, ' ').trim()); return r }
 
-export const passes = (j: Job, f: Filters, anyBoard = false) => hours(j) <= +f.age * 24
+export const passes = (j: Job, f: Filters, anyBoard = false) => (f.age === 'any' || hours(j) <= +f.age * 24)
+  && (f.kind === 'all' || j.kind !== 'other')
   && (anyBoard || !f.off.includes(j.source)) && (!f.yc || !!j.batch)
   && (f.where === 'all' || (f.where === 'me' ? j.where === 'India' || j.where === 'Remote' || j.visa === 'yes' || j.visa === 'open' : f.where === 'India' ? j.where === 'India' : j.where === 'India' || j.where === 'Remote'))
   && (f.level === 'all' || (f.level === 'Junior' ? j.level === 'Junior' : j.level !== 'Senior' && !((j.years ?? 0) >= 4)))
   && (!f.q.trim() || [j.company, j.title, j.loc, j.about].join(' ').toLowerCase().includes(f.q.trim().toLowerCase()))
 
-export type Data = { jobs: Job[]; updated: string | null; checked: { at: number; failed: number } | null }
+export type Sources = { linkedin: string | null; all?: number; companiesHiring: number; ycJobs?: number; ycOldest?: string | null; feeds: number; boards?: number; boardsRead?: number; boardsOldest?: string | null; perSource?: Record<string, number> }
+export type Data = { jobs: Job[]; every?: boolean; meta?: Sources; updated: string | null; checked: { at: number; failed: number } | null }
 type Live = { rules: Record<string, string>; feeds: unknown[] }
 let live: Live | null = null
 
-export async function loadJobs(prev: Data): Promise<Data> {
-  const r = await fetch('jobs.json?t=' + Math.floor(Date.now() / 6e4), { cache: 'no-cache' }); if (!r.ok) throw new Error(String(r.status))
+const read = async (name: string) => {
+  const r = await fetch(name + '?t=' + Math.floor(Date.now() / 6e4), { cache: 'no-cache' }); if (!r.ok) throw new Error(String(r.status))
   const d = await r.json()
-  if (prev.updated === d.meta.updated) return prev
+  for (const j of d.jobs as Job[]) { if (j.source === 'LinkedIn') j.linkedin = j.url; if (j.applicants != null) j.countAt = d.meta.linkedin }
+  return d
+}
+/** `every` also loads the roles outside AI and software, which are a file of their own. */
+export async function loadJobs(prev: Data, every = false): Promise<Data> {
+  const [d, more] = await Promise.all([read('jobs.json'), every ? read('more.json') : null])
+  if (prev.updated === d.meta.updated && !!prev.every === every) return prev
+  if (more) d.jobs.push(...more.jobs)
   const known = new Set(d.jobs.map((j: Job) => j.url))
-  return { ...prev, jobs: [...d.jobs, ...prev.jobs.filter(j => j.live && !known.has(j.url))], updated: d.meta.updated }
+  return { ...prev, every, meta: d.meta, jobs: [...d.jobs, ...prev.jobs.filter(j => j.live && !known.has(j.url))], updated: d.meta.updated }
 }
 /** The full list comes from the scheduled refresh. Company feeds can also be read from here directly. */
-export async function checkFeeds(prev: Data, onProgress: (a: number, b: number) => void) {
-  const d = await loadJobs(prev)
+export async function checkFeeds(prev: Data, every: boolean, onProgress: (a: number, b: number) => void) {
+  const d = await loadJobs(prev, every)
   live ??= await (await fetch('live.json')).json() as Live
   LIVE.setRules(live.rules)
   const { fresh, failed } = await LIVE.check(live.feeds as any, new Set(d.jobs.map(j => j.url)) as any, onProgress as any)

@@ -36,7 +36,7 @@ export default function App() {
   const check = useCallback(async () => {
     const n = now.current; if (n.busy) return; n.busy = true; setProgress('Checking company feeds')
     try {
-      const { data: d, fresh } = await checkFeeds(n.data, (a, b) => setProgress(`Checking company feeds, ${a} of ${b}`)); setData(d)
+      const { data: d, fresh } = await checkFeeds(n.data, n.f.role === 'all', (a, b) => setProgress(`Checking company feeds, ${a} of ${b}`)); setData(d)
       if (fresh.length) { const hit = fresh.filter(j => passes(j, n.f)).length; toast(`${fresh.length} new ${fresh.length === 1 ? 'job' : 'jobs'} found${hit < fresh.length ? `, ${hit} match your filters` : ''}`) }
     } catch { toast.error('The check did not finish. Try “Check now” again.') }
     n.busy = false; setProgress(null)
@@ -44,9 +44,15 @@ export default function App() {
   useEffect(() => {
     let timer = 0
     const auto = () => { tick(x => x + 1); const c = now.current.data.checked; if (!document.hidden && !(navigator as any).connection?.saveData && (!c || Date.now() - c.at > 595e3)) check() }
-    loadJobs(now.current.data).then(d => { setData(d); now.current.data = d; auto(); timer = window.setInterval(auto, 6e4); document.addEventListener('visibilitychange', auto) }).catch(() => setFailed(true))
+    loadJobs(now.current.data, now.current.f.role === 'all').then(d => { setData(d); now.current.data = d; auto(); timer = window.setInterval(auto, 6e4); document.addEventListener('visibilitychange', auto) }).catch(() => setFailed(true))
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', auto) }
   }, [check])
+
+  const [loadingAll, setLoadingAll] = useState(false)
+  useEffect(() => {
+    if (f.role !== 'all' || data.every || !data.updated) return
+    setLoadingAll(true); loadJobs(now.current.data, true).then(setData, () => { toast.error('The other roles did not load. Try again.'); setF(o => ({ ...o, role: 'tech' })) }).finally(() => setLoadingAll(false))
+  }, [f.role, data.every, data.updated])
 
   const tailor = useCallback(async (j: Job) => {
     if (!helper.state) return setSetup(true)
@@ -56,7 +62,7 @@ export default function App() {
 
   const page = view.split('/')[0], waiting = helper.state?.drafts.filter(d => d.status === 'review' || d.status === 'need_jd').length || 0
   const { checked, updated } = data
-  const status = failed ? 'Not loaded' : progress ?? (!updated ? 'Loading jobs' : (checked ? `Feeds checked ${ago(checked.at)}${checked.failed ? `, ${checked.failed} did not answer` : ''}. ` : '') + `Full refresh ${ago(updated)}`)
+  const status = failed ? 'Not loaded' : loadingAll ? 'Loading all roles' : progress ?? (!updated ? 'Loading jobs' : (checked ? `Feeds checked ${ago(checked.at)}${checked.failed ? `, ${checked.failed} did not answer` : ''}. ` : '') + `Full refresh ${ago(updated)}`)
   const tab = (id: string, label: string, Icon: typeof Briefcase, n = 0) => (
     <a href={'#' + id} aria-current={page === id ? 'page' : undefined} className={cn('inline-flex h-9 items-center gap-2 rounded-md px-3 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none', page === id && 'bg-secondary text-foreground')}>
       <Icon className="size-4" aria-hidden /><span>{label}</span>{n > 0 && <span className="rounded-full bg-primary px-1.5 text-xs leading-5 text-primary-foreground">{n}<span className="sr-only"> to review</span></span>}

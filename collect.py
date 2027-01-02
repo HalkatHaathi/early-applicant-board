@@ -5,7 +5,7 @@ Greenhouse or Lever feed; the same companies' pages on YC's own job board;
 plus Hacker News "Who is hiring", and LinkedIn jobs from Mindcase
 when MINDCASE_API_KEY is set. YC's list shows when a post was last bumped,
 so this reads its real creation date instead.
-state.json remembers each company's feed and when each job was first seen.
+state.json remembers each company's feed and when new descriptions were read.
 Usage: python3 -I collect.py [--discover N] [--yc N]
   --discover: companies to look up for a public feed this run
   --yc: YC company job pages to re-read this run, least recently read first
@@ -22,7 +22,9 @@ STATE, OUT = os.path.join(HERE, "state.json"), os.path.join(HERE, "jobs.json")
 YC = "https://raw.githubusercontent.com/yc-oss/api/main/companies/hiring.json"
 EXTRA = os.path.join(HERE, "extras.txt")
 NOW = datetime.now(timezone.utc)
-MAX_AGE = 30  # days a job stays on the list
+MORE = os.path.join(HERE, "more.json")  # roles outside AI and software, loaded by the page only when asked for
+BOARDS = os.path.join(HERE, "boards.txt")  # thousands of other companies' boards, read in turns
+SWEEP = 90  # minutes in which every YC page and every board in boards.txt should be read once
 gaps, locks = {}, {}
 guard = threading.Lock()
 
@@ -149,21 +151,23 @@ def discover(c):
 
 # ---- what fits: entry-level AI / software / forward deployed, India or open to India ----
 CORE = r"forward.deployed|\bfde\b|\bai\b|\bml\b|machine learning|llm|agent|applied|genai"
-SOFT = r"software|full.?stack|back.?end|front.?end|founding engineer|product engineer|solutions? engineer|implementation|deployment|member of technical staff|\bsde\b|\bswe\b|data engineer|python"
+SOFT = r"software|full.?stack|back.?end|front.?end|founding engineer|product engineer|solutions? engineer|implementation|deployment|member of technical staff|\bsde\b|\bswe\b|data engineer|python|dev.?ops|\bsre\b|site reliability|(?:platform|infrastructure|research|design|growth|security|deployed|cloud|mobile|analytics) engineer|\bios\b|android|developer|data scien"
 JUNIOR = r"intern\b|internship|new.?grad|graduate|entry.level|junior|associate|early.career|\bsde.?1\b"
-SENIOR = r"senior|\bsr\b|staff|principal|\blead\b|head of|director|manager|\bvp\b|chief|sde.?[234]|architect"
+SENIOR = r"senior|\bsr\b|(?<!technical )staff|principal|\blead\b|head of|director|manager|\bvp\b|chief|sde.?[234]|architect"
 FIRSTJOB = r"intern\b|internship|new.?grad|entry.level|junior|early.career|\bsde.?1\b"  # these win over a senior word in the same title, "associate" does not
 YEARS = (r"(\d{1,2})\s*(?:\+|(?:-|–|to)\s*\d+)?\s*\+?\s*(?:years|yrs)\.?(?:'|’)?\s+(?:of\s+)?(?:[\w/-]+\s+){0,4}?(?:experience|exp\b|building|working|in\b)",
          r"experience(?:\s+(?:required|level|range|needed))?\s*[:(–-]*\s*(?:minimum|min\.?|at least|of)?\s*(\d{1,2})\s*(?:\+|(?:-|–|to)\s*\d+)?\s*\+?\s*(?:years|yrs)\b")
-NOT_ENG = r"\bgtm\b|partnerships?\b|\bsales\b|business development|recruit|talent|account exec|sales dev|\bsdr\b|\bbdr\b|marketing|counsel|legal|finance|accountant|office|clinical|nurse|designer|attorney|customer success|mechanical|electrical|manufactur|technician"
-INDIA = r"india|bengaluru|bangalore|gurgaon|gurugram|mumbai|delhi|hyderabad|pune|chennai|noida"
+NOT_ENG = r"\bgtm\b|partnerships?\b|\bsales\b|business develop|ai training|fluent speaker|study participant|recruit|talent|marketer|\btrainers?\b|annotat|tutor|transcri|linguist|contributor|account exec|sales dev|\bsdr\b|\bbdr\b|marketing|counsel|legal|finance|accountant|office|clinical|nurse|designer|attorney|customer success|mechanical|electrical|manufactur|technician"
+INDIA = r"india(?!n)|bengaluru|bangalore|gurgaon|gurugram|mumbai|delhi|hyderabad|pune|chennai|noida"
 ELSEWHERE = r"\bus\b|\busa\b|u\.s\.|united states|canada|\buk\b|europe|\beu\b|\bemea\b|latam|north america|san francisco|new york|\bnyc\b|brazil|mexico"
 
 
-def classify(j):
+def classify(j, every=False):
+    """Place, level and fit of a job, or None when it is not an AI or software role (unless every=True)."""
     t, d, loc = j["title"].lower(), j["desc"].lower().replace("*", ""), j["loc"].lower()
     core = re.search(CORE, t)
-    if re.search(NOT_ENG, t) or not (core or re.search(SOFT, t)):
+    tech = bool(not re.search(NOT_ENG, t) and (core or re.search(SOFT, t)))
+    if not tech and not every:
         return None
     yrs = [int(x) for r in YEARS for x in re.findall(r, d)] + [int(x) for x in re.findall(r"(\d{1,2})\s*(?:\+|(?:-|–|to)\s*\d+)?\s*\+?\s*(?:years|yrs)\b", t)]
     yrs = min((y for y in yrs if y <= 15), default=None)
@@ -173,7 +177,7 @@ def classify(j):
     if re.search(INDIA, loc):
         where = "India"
     elif j["remote"] or "remote" in loc:
-        where = "Remote, region limits" if re.search(ELSEWHERE, loc) or re.search(
+        where = "Remote, region limits" if re.search(ELSEWHERE, loc + " " + t) or re.search(
             r"(authorized to work in|must be (?:based|located) in) (?:the )?(?:us|u\.s|united states)", d) else "Remote"
     else:
         where = "On site"
@@ -190,8 +194,71 @@ def classify(j):
     fit += 10 if yrs is not None and yrs <= 1 else 0 if yrs is None else -6 * min(yrs, 6)
     fit += {"India": 35, "Remote": 28, "Remote, region limits": 5, "On site": 0}[where]
     fit += 12 if visa == "open" else 8 if visa == "yes" else -12 if visa == "no" and where != "India" else 0
-    return dict(fit=max(0, min(100, fit)), years=yrs, where=where, visa=visa,
-                level="Junior" if junior else "Senior" if senior else "Open")
+    k = dict(fit=max(0, min(100, fit)), years=yrs, where=where, visa=visa,
+             level="Junior" if junior else "Senior" if senior else "Open")
+    return dict(k, tech=tech) if every else k
+
+
+def boards_update(wide, minutes, errors, deadline):
+    """Reads the next share of boards.txt, least recently read first. Keeps AI and software jobs in India or open to remote."""
+    rows = [l.rstrip("\n").split("|") for l in open(BOARDS) if l.strip() and not l.startswith("#")]
+    names = {f"{a}:{s}": n or s.replace("-", " ").title() for a, s, n in rows}
+    for k in [k for k in wide if k not in names]:
+        del wide[k]
+
+    def light(slug):  # without descriptions: those are read only for new jobs that fit
+        d = get(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs")
+        return [dict(title=j["title"], loc=(j.get("location") or {}).get("name", ""), remote="remote" in (j.get("location") or {}).get("name", "").lower(),
+                     posted=iso(j["first_published"]), url=j.get("absolute_url"), desc="", pay=None, id=j["id"]) for j in (d or {}).get("jobs", []) if j.get("first_published")]
+
+    def one(key):
+        if time.time() > deadline:
+            return key, None
+        ats, slug = key.split(":", 1)
+        old = {j["url"]: j for j in wide.get(key, {}).get("jobs", [])}
+        try:
+            out, fresh = [], 0
+            for j in (light(slug) if ats == "greenhouse" else FEEDS[ats](slug) or []):
+                k = classify(j)
+                if not j["url"] or not k or k["where"] not in ("India", "Remote"):
+                    continue
+                if ats == "greenhouse":
+                    if j["url"] in old and old[j["url"]]["title"] == j["title"] and not old[j["url"]].get("brief"):
+                        j.update(years=old[j["url"]]["years"], visa=old[j["url"]]["visa"], region=old[j["url"]].get("region"))
+                    elif k["where"] == "India" and k["level"] == "Senior":  # its description would not change what is shown
+                        j.update(years=k["years"], visa=None, region=False)
+                    elif fresh >= 40 or time.time() > deadline:  # a very large board: the rest of its descriptions wait for the next turn
+                        j.update(years=k["years"], visa=None, region=False, brief=1)
+                    else:
+                        fresh += 1
+                        j["desc"] = text((get(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs/{j['id']}") or {}).get("content"))
+                        k = classify(j)
+                        j.update(years=k["years"], visa=k["visa"], region=k["where"] == "Remote, region limits")
+                    if j["region"]:  # kept so that its description is not read again
+                        k["where"] = "Remote, region limits"
+                out.append(dict(title=j["title"], loc=j["loc"][:160], remote=j["remote"], posted=j["posted"].isoformat(timespec="minutes"), url=j["url"],
+                                pay=j["pay"], years=k["years"], visa=k["visa"], region=k["where"] == "Remote, region limits", **({"brief": 1} if j.get("brief") else {})))
+            return key, out
+        except Exception as e:
+            return key, e
+    due = []
+    for ats in FEEDS:
+        keys = sorted((k for k in names if k.startswith(ats + ":")), key=lambda k: wide.get(k, {}).get("at", ""))
+        due.append(keys[:max(20, int(len(keys) * min(0.25, minutes * 1.1 / SWEEP)))])
+    failed = 0
+    pools = [cf.ThreadPoolExecutor(8) for _ in due]  # one each, so that a slow system does not hold up the others
+    for results in [p.map(one, keys) for p, keys in zip(pools, due)]:
+        for key, jobs in results:
+            if isinstance(jobs, Exception):
+                failed += 1
+                if key in wide:
+                    wide[key]["at"] = NOW.isoformat(timespec="minutes")  # try again on its next turn
+            elif jobs is not None:
+                wide[key] = dict(at=NOW.isoformat(timespec="minutes"), jobs=jobs)
+    if failed:
+        errors.append(f"boards: {failed} of {sum(map(len, due))} did not answer")
+    print(f"boards: {sum(map(len, due))} due, {failed} failed, {sum(1 for k in names if k in wide)} of {len(names)} read so far")
+    return names
 
 
 YC_GAP = 1.0  # seconds between requests: YC slows down servers that ask faster
@@ -263,14 +330,14 @@ def norm(company, title):
 MC = "https://api.mindcase.co/v1"
 
 
-def mindcase(key):
+def mindcase(key, kind=None):
     """LinkedIn jobs with applicant counts, from Mindcase's free "AI jobs in India" list (updated once a day)."""
     def call(path, body=None):
         req = urllib.request.Request(MC + path, data=json.dumps(body).encode() if body else None, headers={
             "Authorization": "Bearer " + key, "Content-Type": "application/json", "User-Agent": "job-tracker/1.0"})
         with urllib.request.urlopen(req, timeout=90) as r:
             return json.load(r)
-    job = call("/data/ai-jobs/india/run?wait=true", {"params": {"companyTypes": ["Startups (under 200 staff)"], "maxResults": 0}})
+    job = call("/data/ai-jobs/india/run?wait=true", {"params": dict({"maxResults": 0}, **({"companyTypes": [kind]} if kind else {}))})
     for _ in range(40):
         if job.get("status") == "completed":
             break
@@ -290,12 +357,15 @@ def mindcase(key):
             continue
         remote = "remote" in str(r.get("workplaceType") or "").lower()
         n = r.get("applicants")
-        out.append(dict(title=r["jobTitle"].strip(), company=r["companyName"].strip(), remote=remote,
+        j = dict(title=r["jobTitle"].strip(), company=r["companyName"].strip(), remote=remote,
                         loc=", ".join(filter(None, [r.get("city") or r.get("metro"), "India"])) + (" / Remote" if remote else ""),
                         posted=iso(r["postedAt"]).isoformat(timespec="minutes"), url=r["jobUrl"],
                         desc=text(r.get("description") or ""),
                         apply=r["applyUrl"] if re.match(r"https://(?!([\w-]+\.)?linkedin\.com)", r.get("applyUrl") or "") else None,
-                        applicants=int(n) if str(n).isdigit() else None))
+                        applicants=int(n) if str(n).isdigit() else None)
+        j["k"] = classify(j, every=True)  # descriptions are long, so only what they say is kept
+        del j["desc"]
+        out.append(j)
     return out, charged
 
 
@@ -304,10 +374,21 @@ def linkedin(st, errors):
     key, box = os.environ.get("MINDCASE_API_KEY"), st.setdefault("linkedin", {"at": None, "jobs": []})
     if not key:
         return box
-    if box["at"] and NOW - iso(box["at"]) < timedelta(hours=float(os.environ.get("LINKEDIN_HOURS") or 3)) or box.get("charged"):
+    if box["at"] and box.get("v") == 2 and NOW - iso(box["at"]) < timedelta(hours=float(os.environ.get("LINKEDIN_HOURS") or 3)) or box.get("charged"):
         return box
     try:
         jobs, charged = mindcase(key)
+        for kind, name in (("startup", "Startups (under 200 staff)"), ("product", "Product and tech companies")):
+            try:
+                some, cost = mindcase(key, name) if not charged else ([], 0)
+                charged += cost
+                urls = {j["url"] for j in some}
+                print(f"linkedin: {len(urls)} of {len(jobs)} are {name}")
+                for j in jobs:
+                    if j["url"] in urls and len(urls) < len(jobs):
+                        j["kind"] = kind
+            except Exception as e:
+                errors.append(f"linkedin {kind}: " + str(e)[:120])
         if charged:  # the list is meant to be free: stop asking if that ever changes
             box["charged"] = charged
             errors.append(f"linkedin: Mindcase charged ${charged}, no longer asking")
@@ -316,7 +397,7 @@ def linkedin(st, errors):
             o = old.get(j["url"])
             j["was"] = o["applicants"] if o and o["applicants"] != j["applicants"] else o.get("was") if o else None
         if jobs:
-            box.update(at=NOW.isoformat(timespec="minutes"), jobs=jobs)
+            box.update(at=NOW.isoformat(timespec="minutes"), jobs=jobs, v=2)
     except Exception as e:
         errors.append("linkedin: " + str(e)[:120])
     return box
@@ -341,8 +422,8 @@ def hn():
         if len(parts) < 3 or re.search(r"seeking (work|freelance)|for hire", head, re.I):
             continue
         role = next((x for x in parts[1:] if re.search(CORE + "|" + SOFT + r"|engineer|developer", x, re.I)), None)
-        if not role:
-            continue
+        if not role:  # the post names no role in its first line: keep it, and let its text say what it is about
+            role = ("Several software roles" if re.search(SOFT + r"|engineer|developer", text(p["text"]), re.I) else "Several roles")
         rest = [x for x in parts[1:] if x != role]
         out.append(dict(company=re.sub(r"\s*\(?https?://\S+|\s*\(\s*\)", "", parts[0])[:60], title=role[:140],
                         loc=" / ".join(rest)[:140], remote="remote" in head.lower(), posted=iso(p["time"]),
@@ -353,16 +434,15 @@ def hn():
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("--discover", type=int, default=150)
-    a.add_argument("--yc", type=int, default=0, help="0 = one page per minute since the last run")
+    a.add_argument("--yc", type=int, default=0, help="0 = enough to read every page once per SWEEP minutes")
     a.add_argument("--minutes", type=float, default=12, help="stop reading YC company pages after this long")
     a = a.parse_args()
     began = time.time()
     n = a.discover
     st = json.load(open(STATE)) if os.path.exists(STATE) else {
-        "feeds": json.load(open(SEED)) if os.path.exists(SEED) else {}, "seen": {}, "runs": 0}
-    if not a.yc:
-        idle = (NOW - iso(st["last"])).total_seconds() / 60 if st.get("last") else 240
-        a.yc = int(min(240, max(8, idle)))
+        "feeds": json.load(open(SEED)) if os.path.exists(SEED) else {}, "runs": 0}
+    idle = (NOW - iso(st["last"])).total_seconds() / 60 if st.get("last") else 240
+    a.yc = a.yc or int(min(260, max(40, idle * 1.1 * 1500 / SWEEP)))
     st["last"] = NOW.isoformat()
     comps = {c["slug"]: c for c in get(YC)}
     yc = list(comps)
@@ -394,6 +474,8 @@ def main():
                 errors.append(s)
             elif jobs:
                 found[s] = (f, jobs)
+    wide, pool = st.setdefault("wide", {}), cf.ThreadPoolExecutor(1)
+    sweep = pool.submit(boards_update, wide, idle, errors, began + a.minutes * 60)
     store = st.setdefault("yc", {})
     if os.path.exists(YC_SEED):
         for s, v in json.load(open(YC_SEED)).items():
@@ -410,56 +492,63 @@ def main():
         if len(errors) - before > 10:  # being refused: leave the rest for the next run
             break
     created = {norm(j["company"], j["title"]): j["posted"] for c in store.values() for j in c["jobs"].values()}
+    names = sweep.result()
     print(f'collected in {time.time() - began:.0f}s')
-    rows, cut = [], NOW - timedelta(days=MAX_AGE)
+    rows, more = [], []  # a job stays for as long as its source lists it
 
     def add(j, company, source, extra):
-        if not j["url"] or j["posted"] < cut:
+        if not j["url"]:
             return
-        k = classify(j)
-        if not k:
-            return
-        first = st["seen"].setdefault(j["url"], NOW.isoformat(timespec="minutes"))
-        rows.append(dict(id=hashlib.sha1(j["url"].encode()).hexdigest()[:16], company=company, title=j["title"], loc=j["loc"][:160],
-                         posted=j["posted"].isoformat(timespec="minutes"), firstSeen=first, url=j["url"],
-                         pay=j["pay"], type=j["type"], source=source, **k, **extra))
+        k = j.get("k") or classify(j, every=True)
+        row = dict(id=hashlib.sha1(j["url"].encode()).hexdigest()[:16], company=company, title=j["title"], loc=j["loc"][:160],
+                         posted=j["posted"].isoformat(timespec="minutes"), url=j["url"], pay=j["pay"], source=source, **k, **extra)
+        row = {x: v for x, v in row.items() if v is not None}
+        (rows if row.pop("tech") else more).append(row)
     for s, (f, jobs) in found.items():
         c = comps[s]
         for j in jobs:
             old = created.get(norm(c["name"], j["title"]))
             old = old if old and iso(old) < j["posted"] - timedelta(days=7) else None
-            add(j, c["name"], f[0].capitalize(), dict(batch=c["batch"], size=c.get("team_size") if c["id"] else None, about=c.get("one_liner"), yc=c["url"], reposted=old))
-    have = {norm(r["company"], r["title"]) for r in rows}
+            add(j, c["name"], f[0].capitalize(), dict(batch=c["batch"], size=c.get("team_size") if c["id"] else None, about=c.get("one_liner"), reposted=old))
+    have = {norm(r["company"], r["title"]) for r in rows + more}
     for s, v in store.items():
         c = comps.get(s)
         for j in v["jobs"].values():
             if c and norm(c["name"], j["title"]) not in have:
                 add(dict(j, desc=j.get("desc") or "", posted=iso(j["posted"])), c["name"], "YC jobs",
-                    dict(batch=c["batch"], size=c.get("team_size"), about=c.get("one_liner"), yc=c["url"], reposted=None))
+                    dict(batch=c["batch"], size=c.get("team_size"), about=c.get("one_liner")))
     thread = None
     try:
         posts, thread = hn()
         for j in posts:
-            add(j, j["company"], "Hacker News", dict(batch=None, size=None, about=None, yc=None, reposted=None))
+            add(j, j["company"], "Hacker News", {})
     except Exception as e:
         errors.append("hackernews: " + str(e))
     box = linkedin(st, errors)
     counts = {norm(j["company"], j["title"]): j for j in box["jobs"] if j["applicants"] is not None}
-    have = {norm(r["company"], r["title"]) for r in rows}
+    have, taken = {norm(r["company"], r["title"]) for r in rows + more}, {tuple(f) for f in st["feeds"].values() if f}
+    for key, v in wide.items():
+        ats, slug = key.split(":", 1)
+        for j in v["jobs"] if (ats, slug) not in taken else []:
+            if not j["region"] and norm(names[key], j["title"]) not in have:
+                add(dict(j, desc="", posted=iso(j["posted"])), names[key], ats.capitalize(), {})
+    have = {norm(r["company"], r["title"]) for r in rows + more}
     for j in box["jobs"]:
         if norm(j["company"], j["title"]) not in have:
-            add(dict(j, desc=j.get("desc") or "", posted=iso(j["posted"]), pay=None, type=None), j["company"], "LinkedIn",
-                dict(batch=None, size=None, about=None, yc=None, reposted=None))
-    for r in rows:  # also fills in jobs found elsewhere that are on LinkedIn under the same company and title
+            add(dict(j, desc=j.get("desc") or "", posted=iso(j["posted"]), pay=None, type=None), j["company"], "LinkedIn", dict(kind=j.get("kind") or "other"))
+    for r in rows + more:  # also fills in jobs found elsewhere that are on LinkedIn under the same company and title
         j = counts.get(norm(r["company"], r["title"]))
         if j:
-            r.update(applicants=j["applicants"], was=j.get("was"), countAt=box["at"], linkedin=j["url"], apply=j.get("apply"))
-    rows = list({r["id"]: r for r in rows}.values())
-    rows.sort(key=lambda r: r["posted"], reverse=True)
-    st["seen"] = {u: t for u, t in st["seen"].items() if iso(t) > NOW - timedelta(days=120)}
+            r.update({k: v for k, v in dict(applicants=j["applicants"], was=j.get("was"), linkedin=j["url"] if j["url"] != r["url"] else None, apply=j.get("apply")).items() if v is not None})
+    for l in (rows, more):
+        l[:] = sorted({r["id"]: r for r in l}.values(), key=lambda r: r["posted"], reverse=True)
+    st.pop("seen", None)
+    oldest = lambda d, n: min((v["at"] for v in d.values()), default=None) if len(d) >= n * 0.98 else None
+    full = lambda name: sum(r["source"] == name for r in rows + more)
     st["runs"] += 1
     meta = dict(updated=NOW.isoformat(timespec="minutes"), companiesChecked=len(st["feeds"]), companiesHiring=len(yc), others=sum(1 for s, f in st["feeds"].items() if f and s.startswith("x-")),
-                feeds=sum(1 for f in st["feeds"].values() if f), ycRead=sum(1 for v in store.values() if v["at"]), hnThread=thread, linkedin=box["at"], errors=len(errors), ycErrors=sum(e.startswith("yc:") for e in errors))
+                feeds=sum(1 for f in st["feeds"].values() if f), ycRead=sum(1 for v in store.values() if v["at"]), hnThread=thread, linkedin=box["at"], all=len(rows) + len(more), ycJobs=sum(len(v["jobs"]) for v in store.values()), ycOldest=oldest({s: v for s, v in store.items() if v["at"]}, len(yc)),
+                boards=len(names), boardsRead=len(wide), boardsOldest=oldest(wide, len(names)), perSource={n: full(n) for n in ("LinkedIn", "YC jobs", "Ashby", "Greenhouse", "Lever", "Hacker News")}, errors=len(errors), ycErrors=sum(e.startswith("yc:") for e in errors))
     if not rows:
         raise SystemExit("no jobs collected, keeping the previous jobs.json: %s" % errors[:5])
     # what the page needs to check company feeds itself while it is open
@@ -467,9 +556,9 @@ def main():
                 feeds=[dict(ats=f[0], slug=f[1], company=comps[s]["name"], batch=comps[s]["batch"],
                             size=comps[s].get("team_size") if comps[s]["id"] else None, about=comps[s].get("one_liner"))
                        for s, f in st["feeds"].items() if f and s in comps])
-    for path, data in ((LIVE, live), (OUT, dict(meta=meta, jobs=rows)), (STATE, st)):
+    for path, data in ((LIVE, live), (OUT, dict(meta=meta, jobs=rows)), (MORE, dict(meta=meta, jobs=more)), (STATE, st)):
         with open(path + ".tmp", "w") as fh:
-            json.dump(data, fh, ensure_ascii=False, indent=0)
+            json.dump(data, fh, ensure_ascii=False, separators=(",", ":"))
         os.replace(path + ".tmp", path)
     li = [r for r in rows if r["source"] == "LinkedIn"]
     known = [r["applicants"] for r in rows if r.get("applicants") is not None]
@@ -477,7 +566,7 @@ def main():
           f"{sum(n <= 25 for n in known)} at 25 or fewer, {sum(r.get('was') is not None for r in rows)} changed;",
           [(r["title"][:40], r["company"], r["loc"], r["level"], r["posted"][:10], r.get("applicants")) for r in li[:6]])
     print(f"linkedin: years known for {sum(r['years'] is not None for r in li)} of {len(li)}, senior {sum(r['level'] == 'Senior' for r in li)}")
-    print(json.dumps(meta), len(rows), "jobs;", errors[:8])
+    print(json.dumps(meta), len(rows), "jobs,", len(more), "other roles;", errors[:8])
 
 
 if __name__ == "__main__":

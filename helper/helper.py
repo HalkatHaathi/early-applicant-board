@@ -439,10 +439,10 @@ def description(job):
 
 def linkedin_text(url):
     """LinkedIn descriptions come from Mindcase's free list, with the person's own key. Downloaded at most twice a day."""
-    key, f = read("settings.json", {}).get("mindcase"), HOME / "linkedin.json"
+    key, f = read("settings.json", {}).get("mindcase"), HOME / "linkedin-all.json"
     if not key:
         return None
-    known = read("linkedin.json", {}).get(url)
+    known = read("linkedin-all.json", {}).get(url)
     if known:  # a description hardly ever changes, so there is no need to wait for a new download
         return known
     with LINKEDIN:
@@ -451,10 +451,10 @@ def linkedin_text(url):
             def call(path, body=None):
                 req = urllib.request.Request(base + path, data=json.dumps(body).encode() if body else None, headers={
                     "Authorization": "Bearer " + key, "Content-Type": "application/json", "User-Agent": "job-tracker/1.0"})
-                with urllib.request.urlopen(req, timeout=90) as r:
+                with urllib.request.urlopen(req, timeout=240) as r:
                     return json.load(r)
             try:
-                first = job = call("/data/ai-jobs/india/run?wait=true", {"params": {"companyTypes": ["Startups (under 200 staff)"], "maxResults": 0}})
+                first = job = call("/data/ai-jobs/india/run?wait=true", {"params": {"maxResults": 0}})
                 for _ in range(30):
                     if job.get("status") in ("completed", "failed", "cancelled"):
                         break
@@ -462,10 +462,11 @@ def linkedin_text(url):
                     job = call(f"/jobs/{first['job_id']}/results")
                 rows = call(f"/jobs/{first['job_id']}/download?format=json") if job.get("status") == "completed" else []
                 if rows:
-                    write("linkedin.json", {r["jobUrl"]: r.get("description") for r in rows if r.get("jobUrl")})
+                    write("linkedin-all.json", {r["jobUrl"]: r.get("description") for r in rows if r.get("jobUrl")})
+                    (HOME / "linkedin.json").unlink(missing_ok=True)  # the shorter list of an older version
             except Exception as e:
                 print("LinkedIn descriptions did not load:", repr(e)[:120])
-        return read("linkedin.json", {}).get(url)
+        return read("linkedin-all.json", {}).get(url)
 
 
 # ---------- tailoring ----------

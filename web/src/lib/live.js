@@ -16,7 +16,7 @@ const LIVE = (() => {
     let where;
     if (has('INDIA', loc)) where = 'India';
     else if (j.remote || loc.includes('remote'))
-      where = has('ELSEWHERE', loc) || /(authorized to work in|must be (?:based|located) in) (?:the )?(?:us|u\.s|united states)/.test(d) ? 'Remote, region limits' : 'Remote';
+      where = has('ELSEWHERE', loc + ' ' + t) || /(authorized to work in|must be (?:based|located) in) (?:the )?(?:us|u\.s|united states)/.test(d) ? 'Remote, region limits' : 'Remote';
     else where = 'On site';
     const noVisa = /(no|not|unable to|cannot|can't|don't|won't)\b[^.]{0,40}(sponsor)|us citizen|u\.s\. citizen/.test(d);
     const visa = noVisa ? 'no' : /(visa sponsorship|sponsor(?:s|ing)? (?:a |your )?visas?|we sponsor|will sponsor)/.test(d) ? 'yes' : null;
