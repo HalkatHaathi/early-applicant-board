@@ -495,8 +495,14 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/profile":
             p = body["profile"]
             for s in p["sections"]:
+                s["title"] = str(s["title"]).strip() or "Other"
                 for e in s["entries"]:
-                    e["bullets"], e["heading"]
+                    for k in ("heading", "sub", "place", "dates"):
+                        e[k] = str(e.get(k) or "").strip()
+                s["entries"] = [e for e in s["entries"] if e["heading"] or e["sub"] or any(str(b["text"]).strip() for b in e["bullets"])]
+            p["sections"] = [s for s in p["sections"] if s["entries"]]
+            p["skills"] = [g for g in p["skills"] if g["items"]]
+            p["links"] = [l for l in p["links"] if l["url"].strip() not in ("", "https://")]
             with LOCK:
                 write("profile.json", dict(number(p), updated=time.time()))
             return None
