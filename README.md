@@ -20,4 +20,4 @@ It uses Claude Sonnet 5.6. Set `BOARD_MODEL` to use another model.
 
 Your resume, profile and tailored versions are stored in `~/.early-applicant-board`, never in this repository. Employers, titles, dates and skills are copied from your profile, and any number that is not in your original line is flagged. 
 
-For an approved resume, "Fill application" opens the company's form in a Chrome window, fills in what your profile and saved answers cover, and attaches the PDF. It never presses submit: you check the form and send it. Some sites receive the PDF as soon as it is attached. LinkedIn is not filled, because it does not allow tools to do that.
+You can upload several resumes: new facts are added to one profile, and what is already there stays. For an approved resume, the apply button downloads the PDF and opens the company's application page. You fill in and send the application yourself.

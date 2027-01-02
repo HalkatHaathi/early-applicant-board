@@ -15,18 +15,27 @@ import { Setup } from './Setup'
 
 const Shell = ({ children }: { children: React.ReactNode }) => <main className="mx-auto grid max-w-3xl gap-6 px-4 pt-8 pb-24 md:px-7">{children}</main>
 
-function Upload({ helper, compact }: { helper: Helper; compact?: boolean }) {
-  const input = useRef<HTMLInputElement>(null), [over, setOver] = useState(false), p = helper.state!.parsing, working = p.state === 'working'
-  const send = async (file?: File) => { if (!file) return; try { await helper.post('resume', file, { 'X-Filename': encodeURIComponent(file.name) }) } catch (e) { toast.error((e as Error).message) } if (input.current) input.current.value = '' }
+function Upload({ helper, profile, dirty }: { helper: Helper; profile: Profile | null; dirty: boolean }) {
+  const input = useRef<HTMLInputElement>(null), [over, setOver] = useState(false), [mode, setMode] = useState('add'), [first, setFirst] = useState<FileList | null>(null), p = helper.state!.parsing, working = p.state === 'working'
+  const send = async (files: FileList | null, how: string) => {
+    for (const [i, file] of [...(files || [])].entries()) try { await helper.post('resume', file, { 'X-Filename': encodeURIComponent(file.name), 'X-Mode': how === 'replace' && i === 0 ? 'replace' : 'add' }) } catch (e) { toast.error((e as Error).message) }
+    if (input.current) input.current.value = ''
+  }
+  const choose = (how: string) => { setMode(how); input.current?.click() }
+  const take = (files: FileList | null, how: string) => { if (!files?.length) return; if (dirty) { toast.error('Save or discard your changes first.'); return } how === 'replace' ? setFirst(files) : send(files, how) }
   return <div className="grid gap-3">
-    <div onDragOver={e => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)} onDrop={e => { e.preventDefault(); setOver(false); if (!working) send(e.dataTransfer.files[0]) }}
-      className={cn('flex flex-wrap items-center gap-4 rounded-xl border border-dashed border-input p-6 transition-colors', !compact && 'py-12', over && 'border-primary bg-accent')}>
-      {working ? <><Loader2 className="size-5 animate-spin text-primary" aria-hidden /><p role="status"><span className="font-medium">Reading {p.file}</span><span className="block text-sm text-muted-foreground">This usually takes a minute or two.</span></p></>
-        : <><FileUp className="size-5 text-muted-foreground" aria-hidden /><p className="flex-1"><span className="font-medium">{compact ? 'Upload a newer resume' : 'Drop your latest resume here'}</span><span className="block text-sm text-muted-foreground">PDF, Word, text or LaTeX. {compact ? 'It replaces everything below, including what you added.' : 'It stays on this Mac, except for what Claude reads.'}</span></p>
-          <Button variant={compact ? 'outline' : 'default'} onClick={() => input.current?.click()}>Choose file</Button></>}
-      <input ref={input} type="file" hidden accept=".pdf,.docx,.doc,.rtf,.txt,.md,.tex" onChange={e => send(e.target.files?.[0])} />
+    <div onDragOver={e => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)} onDrop={e => { e.preventDefault(); setOver(false); take(e.dataTransfer.files, 'add') }}
+      className={cn('flex flex-wrap items-center gap-4 rounded-xl border border-dashed border-input p-6 transition-colors', !profile && 'py-12', over && 'border-primary bg-accent')}>
+      {working ? <><Loader2 className="size-5 animate-spin text-primary" aria-hidden /><p role="status"><span className="font-medium">Reading {p.queue?.join(', ')}</span><span className="block text-sm text-muted-foreground">Usually under a minute for each resume. Editing is paused until this is done.</span></p></>
+        : <><FileUp className="size-5 text-muted-foreground" aria-hidden /><p className="min-w-0 flex-1 basis-60"><span className="font-medium">{profile ? 'Add more resumes' : 'Drop your resumes here'}</span><span className="block text-sm text-muted-foreground">{profile ? 'New jobs, projects, points and skills are added to your profile. What’s already there, including your edits, stays.' : 'Add one or several. They’re combined into one profile. PDF, Word, text or LaTeX.'}</span></p>
+          <div className="flex flex-wrap gap-2"><Button onClick={() => choose('add')}>Choose files</Button>{profile && <Button variant="ghost" onClick={() => choose('replace')}>Start over</Button>}</div></>}
+      <input ref={input} type="file" multiple hidden accept=".pdf,.docx,.doc,.rtf,.txt,.md,.tex" onChange={e => take(e.target.files, mode)} />
     </div>
-    {p.state === 'failed' && <Alert variant="destructive"><TriangleAlert /><AlertTitle>That resume was not read</AlertTitle><AlertDescription>{p.error}</AlertDescription></Alert>}
+    {!!profile?.sources?.length && <p className="text-sm break-words text-muted-foreground">Built from: {profile.sources.map(s => s.name).join(', ')}</p>}
+    {!!p.errors?.length && <Alert variant="destructive"><TriangleAlert /><AlertTitle>{p.errors.length > 1 ? 'Some resumes were not added' : 'A resume was not added'}</AlertTitle><AlertDescription>{p.errors.map((e, i) => <p key={i}>{e.file}: {e.error}</p>)}</AlertDescription></Alert>}
+    {!!p.notes?.length && <Alert><TriangleAlert /><AlertTitle>Your resumes differ here</AlertTitle><AlertDescription>{p.notes.map((n, i) => <p key={i}>{n}</p>)}</AlertDescription></Alert>}
+    <Dialog open={!!first} onOpenChange={o => { if (!o) { setFirst(null); if (input.current) input.current.value = '' } }}><DialogContent><DialogHeader><DialogTitle>Replace your whole profile?</DialogTitle><DialogDescription>Your current profile, including everything you added by hand, is replaced by the new file. To keep it, use “Choose files” instead.</DialogDescription></DialogHeader>
+      <DialogFooter><Button variant="outline" onClick={() => { setFirst(null); if (input.current) input.current.value = '' }}>Keep it</Button><Button variant="destructive" onClick={() => { const x = first; setFirst(null); send(x, 'replace') }}>Replace profile</Button></DialogFooter></DialogContent></Dialog>
   </div>
 }
 
@@ -54,24 +63,9 @@ function AddSection({ taken, onAdd }: { taken: string[]; onAdd: (t: string) => v
   </CardContent></Card>
 }
 
-const USUAL = ['Which countries can you work in without visa sponsorship?', 'Will you need visa sponsorship now or later?', 'When can you start?', 'What is your notice period?', 'What salary do you expect?', 'Are you willing to relocate?', 'How did you hear about us?']
-/** What a resume can't answer. Applications use these, and leave a question blank when it isn't here. */
-function Answers({ helper }: { helper: Helper }) {
-  const saved = helper.state!.answers, full = () => [...saved, ...USUAL.filter(q => !saved.some(x => x.question === q)).map(question => ({ question, answer: '' }))]
-  const [rows, setRows] = useState(full), [dirty, setDirty] = useState(false)
-  useEffect(() => { if (!dirty) setRows(full()) }, [JSON.stringify(saved), dirty])
-  const set = (fn: (r: typeof rows) => typeof rows) => { setDirty(true); setRows(fn) }
-  const save = async () => { try { await helper.post('answers', { answers: rows.filter(x => x.question.trim() && x.answer.trim()) }); setDirty(false); toast.success('Answers saved') } catch (e) { toast.error((e as Error).message) } }
-  return <Card id="answers"><CardHeader><CardTitle>Saved answers</CardTitle><CardDescription>Used when filling applications. Anything you leave empty stays blank in the form for you to answer.</CardDescription></CardHeader><CardContent className="grid gap-4">
-    {rows.map((x, i) => USUAL.includes(x.question) ? <Label key={i} className="grid gap-1.5">{x.question}<Input className="font-normal" value={x.answer} onChange={e => set(r => r.map((y, k) => k === i ? { ...y, answer: e.target.value } : y))} /></Label>
-      : <div key={i} className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]"><Input aria-label={`Question ${i + 1}`} placeholder="Question" value={x.question} onChange={e => set(r => r.map((y, k) => k === i ? { ...y, question: e.target.value } : y))} /><Input aria-label={`Answer ${i + 1}`} placeholder="Your answer" value={x.answer} onChange={e => set(r => r.map((y, k) => k === i ? { ...y, answer: e.target.value } : y))} /><Remove label={`Remove question ${i + 1}`} onClick={() => set(r => r.filter((_, k) => k !== i))} /></div>)}
-    <div className="flex flex-wrap gap-2"><AddButton onClick={() => set(r => [...r, { question: '', answer: '' }])}>Add question</AddButton><Button size="sm" disabled={!dirty} onClick={save}>Save answers</Button></div></CardContent></Card>
-}
-
 export function ProfilePage({ helper, marks }: { helper: Helper; marks: Marks }) {
   const { state, post } = helper, [p, setP] = useState<Profile | null>(null), [dirty, setDirty] = useState(false), [key, setKey] = useState('')
   useEffect(() => { if (!dirty) setP(state?.profile ? structuredClone(state.profile) : null) }, [state?.profile, dirty])
-  useEffect(() => { if (state?.parsing.state === 'working') setDirty(false) }, [state?.parsing.state])
   if (!state) return <Shell><h2 className="text-2xl font-semibold tracking-tight">Profile</h2><Setup marks={marks} /></Shell>
   const added = (id: string) => setTimeout(() => { const el = document.getElementById(id); el?.scrollIntoView({ block: 'center' }); el?.querySelector('input')?.focus({ preventScroll: true }) }, 50)
   const undoable = (text: string, fn: (d: Profile) => void) => { const before = p!; edit(fn); toast(text, { action: { label: 'Undo', onClick: () => { setP(before); setDirty(true) } } }) }
@@ -79,10 +73,10 @@ export function ProfilePage({ helper, marks }: { helper: Helper; marks: Marks })
   const save = async () => { try { await post('profile', { profile: p }); setDirty(false); toast.success('Profile saved') } catch (e) { toast.error((e as Error).message) } }
   const entry = (s: number, n: number): [Entry, (fn: (e: Entry) => void) => void] => [p!.sections[s].entries[n], fn => edit(d => fn(d.sections[s].entries[n]))]
   return <Shell>
-    <div><h2 className="text-2xl font-semibold tracking-tight">Profile</h2><p className="mt-1 text-muted-foreground">{p ? `Every tailored resume uses only what is written here. Last saved ${ago(p.updated * 1000)}.` : 'Upload your resume once. Every tailored version is built from it.'}</p></div>
+    <div><h2 className="text-2xl font-semibold tracking-tight">Profile</h2><p className="mt-1 text-muted-foreground">{p ? `Every tailored resume uses only what is written here. Last saved ${ago(p.updated * 1000)}.` : 'Upload your resumes once. Every tailored version is built from them.'}</p></div>
     {!state.claude && <Alert variant="destructive"><TriangleAlert /><AlertTitle>Claude Code was not found on this Mac</AlertTitle><AlertDescription>Install it and sign in with your Claude account, then restart the helper.</AlertDescription></Alert>}
-    <Upload helper={helper} compact={!!p} />
-    {p && <>
+    <Upload helper={helper} profile={p} dirty={dirty} />
+    {p && <fieldset disabled={state.parsing.state === 'working'} className="grid min-w-0 gap-6 disabled:opacity-60">
       <Card><CardHeader><CardTitle>Contact</CardTitle></CardHeader><CardContent className="grid gap-4 sm:grid-cols-2">
         <Field label="Name" value={p.name} onChange={v => edit(d => { d.name = v })} /><Field label="Location" value={p.location} onChange={v => edit(d => { d.location = v })} />
         <Field label="Email" value={p.email} onChange={v => edit(d => { d.email = v })} /><Field label="Phone" value={p.phone} onChange={v => edit(d => { d.phone = v })} />
@@ -106,8 +100,7 @@ export function ProfilePage({ helper, marks }: { helper: Helper; marks: Marks })
           <Textarea key={p.skills.length + g.items.join()} aria-label={`Skills in ${g.group || 'group ' + (i + 1)}`} placeholder="Python, TypeScript, SQL" defaultValue={g.items.join(', ')} onInput={() => setDirty(true)} onBlur={e => { const v = e.target.value.split(',').map(x => x.trim()).filter(Boolean); if (v.join() !== g.items.join()) edit(d => { d.skills[i].items = v }) }} className="min-h-0" />
           <Remove label={`Remove skill group ${g.group}`} onClick={() => undoable('Skill group removed', d => { d.skills.splice(i, 1) })} /></div>)}
         <AddButton onClick={() => { edit(d => { d.skills.push({ group: '', items: [] }) }); added(`skill-${p.skills.length}`) }}>Add skill group</AddButton></CardContent></Card>
-    </>}
-    {p && <Answers helper={helper} />}
+    </fieldset>}
     <Card><CardHeader><CardTitle>LinkedIn job descriptions</CardTitle><CardDescription>{state.mindcase ? 'Your Mindcase key is saved on this Mac, so LinkedIn jobs can be tailored without pasting.' : 'Add your Mindcase key and LinkedIn descriptions load by themselves. Without it, you paste each one. The key is saved only on this Mac.'}</CardDescription></CardHeader>
       <CardContent><form className="flex flex-wrap gap-2" onSubmit={async e => { e.preventDefault(); try { await post('settings', { mindcase: key }); setKey(''); toast.success(key ? 'Key saved on this Mac' : 'Key removed') } catch (x) { toast.error((x as Error).message) } }}>
         <Input type="password" autoComplete="off" aria-label="Mindcase key" placeholder={state.mindcase ? 'Saved. Leave empty to remove' : 'Mindcase key'} value={key} onChange={e => setKey(e.target.value)} className="max-w-xs" /><Button variant="outline" disabled={!key && !state.mindcase}>{state.mindcase && !key ? 'Remove key' : 'Save key'}</Button></form></CardContent></Card>

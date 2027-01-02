@@ -4,11 +4,10 @@ import { toast } from 'sonner'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { ago, safe, type Marks } from '@/lib/board'
-import type { Draft, Helper } from '@/lib/helper'
+import { applyLink, type Draft, type Helper } from '@/lib/helper'
 import { cn } from '@/lib/utils'
 import { Empty } from './Jobs'
 import { Setup } from './Setup'
@@ -34,38 +33,16 @@ export function Resumes({ helper, id, marks, onApplied }: { helper: Helper; id?:
   </main>
 }
 
-/** Fills the company's own form in a Chrome window on this Mac. The person always submits it there. */
-function ApplyPanel({ d, helper }: { d: Draft; helper: Helper }) {
-  const a = d.apply, [answers, setAnswers] = useState<Record<string, string>>({}), working = a?.status === 'working'
-  const url = d.job.url, onLinkedIn = /linkedin\.com/.test(url) && !d.job.apply
-  const fill = (fresh: boolean) => helper.post(`drafts/${d.id}/fill`, { fresh }).catch(fail)
-  const typed = Object.entries(answers).filter(([, v]) => v.trim())
-  const remember = async () => {
-    const old = (helper.state?.answers || []).filter(x => !typed.some(([q]) => q === x.question))
-    try { await helper.post('answers', { answers: [...old, ...typed.map(([question, answer]) => ({ question, answer }))] }); setAnswers({}); await fill(false) } catch (e) { fail(e) }
-  }
-  return <section className="mt-6 rounded-xl border p-5" aria-label="Application">
-    <div className="flex flex-wrap items-center gap-x-6 gap-y-3"><div className="min-w-0 flex-1 basis-72"><h3 className="font-semibold">Application</h3><p className="text-sm text-muted-foreground">{onLinkedIn ? 'This job takes applications on LinkedIn, which doesn’t allow tools to fill forms. Download the PDF and apply there.' : a?.status === 'ready' ? 'The form is filled in the Chrome window. Check every field, finish what’s left, then press Submit there. Keep the helper’s Terminal window open until you have, or the form closes.' : 'Opens the company’s form in a Chrome window, fills it in and attaches this resume. You check it and submit. Some sites receive the PDF as soon as it’s attached.'}</p></div>
-      {!onLinkedIn && !working && <div className="flex flex-wrap gap-2">{(a?.status === 'ready' || a?.status === 'no_form') && <Button variant={a.status === 'no_form' ? 'default' : 'outline'} onClick={() => fill(false)}>Fill the open page</Button>}<Button variant={a?.status === 'ready' || a?.status === 'no_form' ? 'outline' : 'default'} onClick={() => fill(true)}>{a && a.status !== 'failed' ? 'Start over' : 'Fill application'}</Button></div>}</div>
-    {working && <p role="status" className="mt-4 flex items-center gap-3 text-sm"><Loader2 className="size-4 animate-spin text-primary" aria-hidden />Filling the form in Chrome. Leave that window alone until this is done, usually under a minute.</p>}
-    {a?.status === 'failed' && <Alert variant="destructive" className="mt-4"><TriangleAlert /><AlertTitle>The form was not filled</AlertTitle><AlertDescription>{a.error}</AlertDescription></Alert>}
-    {a?.status === 'no_form' && <Alert className="mt-4"><CircleAlert /><AlertTitle>No application form on this page yet</AlertTitle><AlertDescription>In the Chrome window, sign in if it asks, or press the site’s own Apply button. When you see the form, come back and press “Fill the open page”. Do the same for each step of a longer form.</AlertDescription></Alert>}
-    {a?.status === 'ready' && <div className="mt-5 grid gap-6 lg:grid-cols-2">
-      <div><h4 className="mb-2 text-sm font-semibold">Filled<span className="ml-2 font-normal text-muted-foreground">{a.filled?.length || 0}</span></h4><dl className="grid gap-2.5 text-sm">{a.filled?.map((x, i) => <div key={i}><dt className="text-muted-foreground">{x.label}{x.written && <Badge variant="secondary" className="ml-2 rounded-md bg-hot font-normal text-hot-foreground">Draft, read it</Badge>}{x.site && <Badge variant="secondary" className="ml-2 rounded-md bg-hot font-normal text-hot-foreground">Filled by the site, check it</Badge>}</dt><dd className="break-words whitespace-pre-wrap">{x.value}</dd></div>)}</dl></div>
-      <div><h4 className="mb-2 text-sm font-semibold">Left for you<span className="ml-2 font-normal text-muted-foreground">{a.left?.length || 0}</span></h4>{a.left?.length ? <div className="grid gap-3 text-sm">{a.left.map((x, i) => <Label key={i} className="grid gap-1 font-normal"><span>{x.label}{x.required && <span className="text-hot-foreground"> (required)</span>}</span><span className="text-[13px] text-muted-foreground">{x.why}</span>{!/attach|agree|did not accept|personal/i.test(x.why) && <Input value={answers[x.label] ?? ''} placeholder="Your answer, saved for next time" onChange={e => setAnswers({ ...answers, [x.label]: e.target.value })} className="h-8" />}</Label>)}
-        <Button variant="outline" size="sm" className="justify-self-start" disabled={!typed.length} onClick={remember}>Save answers and fill them in</Button></div> : <p className="text-sm text-muted-foreground">Nothing. Still check the form before you submit.</p>}</div></div>}
-  </section>
-}
-
 function Review({ d, helper, onApplied }: { d: Draft; helper: Helper; onApplied: (id: string) => void }) {
   const r = d.resume, [jd, setJd] = useState(''), [askText, setAsk] = useState(''), [making, setMaking] = useState(false)
   const initial = () => ({ headline: r?.headline || '', summary: r?.summary || '', bullets: Object.fromEntries(r?.sections.flatMap(s => s.entries.flatMap(e => e.bullets.map(b => [b.source, b.text]))) || []) as Record<string, string> })
   const [v, setV] = useState(initial), busy = d.status === 'queued' || d.status === 'working', dirty = !!r && JSON.stringify(v) !== JSON.stringify(initial())
   useEffect(() => { setV(initial()) }, [d.updated])
   const act = (what: string, body: unknown = {}) => helper.post(`drafts/${d.id}/${what}`, body)
+  const [link, linkText] = applyLink(d.job)
   const save = () => act('save', v)
   const remove = async () => { try { await act('delete'); location.hash = 'resumes'; toast('Tailored resume deleted') } catch (e) { fail(e) } }
-  const approve = async () => { try { if (dirty) await save(); await act('status', { status: 'ready' }); toast.success('Approved. You can fill the application now.') } catch (e) { fail(e) } }
+  const approve = async () => { try { if (dirty) await save(); await act('status', { status: 'ready' }); toast.success('Approved. Press Apply when you’re ready.') } catch (e) { fail(e) } }
   const download = async () => {
     setMaking(true)
     try {
@@ -87,15 +64,16 @@ function Review({ d, helper, onApplied }: { d: Draft; helper: Helper; onApplied:
       <div className="flex flex-wrap gap-2">
         {r && !busy && d.status === 'review' && <Button onClick={approve} disabled={pending && !dirty}><Check />Approve</Button>}
         {r && !busy && d.status !== 'review' && <Button variant="outline" onClick={download} disabled={making}>{making ? <Loader2 className="animate-spin" /> : <Download />}Download PDF</Button>}
-        <Button variant="outline" asChild><a href={safe(d.job.url)} target="_blank" rel="noopener">Open job<ExternalLink /></a></Button>
+        {d.status === 'ready' && r && !busy && <Button asChild><a href={safe(link)} target="_blank" rel="noopener" onClick={download} title="Downloads the PDF and opens the application page">{linkText}<ExternalLink /></a></Button>}
+        <Button variant="outline" asChild><a href={safe(d.job.url)} target="_blank" rel="noopener">View job<ExternalLink /></a></Button>
         {d.status === 'ready' && <Button variant="outline" onClick={async () => { try { await act('status', { status: 'applied' }); onApplied(d.id); toast.success('Marked as applied') } catch (e) { fail(e) } }}><Check />I applied</Button>}
         {!busy && <Button variant="ghost" size="icon" aria-label="Delete this tailored resume" title="Delete" onClick={remove}><Trash2 /></Button>}
       </div>
     </div>
+    {d.status === 'ready' && !busy && <p className="mt-4 text-sm text-muted-foreground">“{linkText}” downloads this resume as a PDF and opens the application page. When you’ve sent it, press “I applied”.</p>}
     {d.status === 'failed' && <Alert variant="destructive" className="mt-5"><TriangleAlert /><AlertTitle>This one did not finish</AlertTitle><AlertDescription>{d.error}<Button variant="outline" size="sm" className="mt-2 text-foreground" onClick={() => act('again').catch(fail)}>Try again</Button></AlertDescription></Alert>}
     {busy && <p role="status" className="mt-8 flex items-center gap-3"><Loader2 className="size-5 animate-spin text-primary" aria-hidden />{d.status === 'queued' ? 'Waiting for its turn.' : 'Reading the job and tailoring your resume. This usually takes a minute or two, and you can leave this page.'}</p>}
     {d.status === 'need_jd' && <form className="mt-6 grid max-w-3xl gap-3" onSubmit={async e => { e.preventDefault(); try { await act('jd', { jd }) } catch (x) { fail(x) } }}><Label htmlFor="jd" className="text-base">Paste the job description</Label><p className="text-muted-foreground">This job’s page can’t be read automatically. Open the job, copy the description and paste it here.</p><Textarea id="jd" value={jd} onChange={e => setJd(e.target.value)} className="min-h-64" /><Button className="justify-self-start" disabled={jd.trim().length < 100}>Tailor resume</Button></form>}
-    {r && (d.status === 'ready' || d.status === 'applied') && <ApplyPanel d={d} helper={helper} />}
     {r && !busy && d.status !== 'need_jd' && <div className="mt-6 grid gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
       <div className="grid content-start gap-7">
         {d.note && <p className="max-w-[65ch]">{d.note}</p>}
