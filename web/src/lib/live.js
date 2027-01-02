@@ -10,7 +10,8 @@ const LIVE = (() => {
     const core = has('CORE', t);
     if (has('NOT_ENG', t) || !(core || has('SOFT', t))) return null;
     const all = (r, s) => [...s.matchAll(r)].map(m => +m[1]);
-    const found = [...['YEARS1', 'YEARS2'].flatMap(k => rx[k] ? all(new RegExp(rx[k], 'g'), d) : []), ...all(/(\d{1,2})\s*(?:\+|(?:-|–|to)\s*\d+)?\s*\+?\s*(?:years|yrs)\b/g, t)].filter(y => y <= 15);
+    const titled = all(/(\d{1,2})\s*(?:\+|(?:-|–|to)\s*\d+)?\s*\+?\s*(?:years|yrs)\b/g, t);
+    const found = (titled.length ? titled : ['YEARS1', 'YEARS2'].flatMap(k => rx[k] ? all(new RegExp(rx[k], 'g'), d) : [])).filter(y => y <= 15);
     const years = found.length ? Math.min(...found) : null;
     const senior = has('SENIOR', t), junior = has('JUNIOR', t) && !(senior && rx.FIRSTJOB && !has('FIRSTJOB', t));
     let where;

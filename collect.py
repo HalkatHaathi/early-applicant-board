@@ -154,11 +154,11 @@ def discover(c):
 CORE = r"forward.deployed|\bfde\b|\bai\b|\bml\b|machine learning|llm|agent|applied|genai"
 SOFT = r"software|full.?stack|back.?end|front.?end|founding engineer|product engineer|solutions? engineer|implementation|deployment|member of technical staff|\bsde\b|\bswe\b|data engineer|python|dev.?ops|\bsre\b|site reliability|(?:platform|infrastructure|research|design|growth|security|deployed|cloud|mobile|analytics) engineer|\bios\b|android|developer|data scien"
 JUNIOR = r"intern\b|internship|new.?grad|graduate|entry.level|junior|associate|early.career|\bsde.?1\b"
-SENIOR = r"senior|\bsr\b|(?<!technical )staff|principal|\blead\b|head of|director|manager|\bvp\b|chief|sde.?[234]|architect"
+SENIOR = r"senior|\bsr\b|(?<!technical )staff|principal|\blead\b|head of|director|leader\b|manager|\bvp\b|chief|sde.?[234]|architect"
 FIRSTJOB = r"intern\b|internship|new.?grad|entry.level|junior|early.career|\bsde.?1\b"  # these win over a senior word in the same title, "associate" does not
 YEARS = (r"(\d{1,2})\s*(?:\+|(?:-|–|to)\s*\d+)?\s*\+?\s*(?:years|yrs)\.?(?:'|’)?\s+(?:of\s+)?(?:[\w/-]+\s+){0,4}?(?:experience|exp\b|building|working|in\b)",
          r"experience(?:\s+(?:required|level|range|needed))?\s*[:(–-]*\s*(?:minimum|min\.?|at least|of)?\s*(\d{1,2})\s*(?:\+|(?:-|–|to)\s*\d+)?\s*\+?\s*(?:years|yrs)\b")
-NOT_ENG = r"\bgtm\b|partnerships?\b|\bsales\b|business develop|ai training|fluent speaker|study participant|recruit|talent|marketer|\btrainers?\b|annotat|tutor|transcri|linguist|contributor|account exec|sales dev|\bsdr\b|\bbdr\b|marketing|counsel|legal|finance|accountant|office|clinical|nurse|designer|attorney|customer success|mechanical|electrical|manufactur|technician"
+NOT_ENG = r"\bgtm\b|partnerships?\b|\bsales\b|business develop|ai training|fluent speaker|study participant|recruit|talent|marketer|procurement|content editor|video|compliance|\btrainers?\b|annotat|tutor|transcri|linguist|contributor|account exec|sales dev|\bsdr\b|\bbdr\b|marketing|counsel|legal|finance|accountant|office|clinical|nurse|designer|attorney|customer success|mechanical|electrical|manufactur|technician"
 INDIA = r"india(?!n)|bengaluru|bangalore|gurgaon|gurugram|mumbai|delhi|hyderabad|pune|chennai|noida"
 ELSEWHERE = r"\bus\b|\busa\b|u\.s\.|united states|canada|\buk\b|europe|\beu\b|\bemea\b|latam|north america|san francisco|new york|\bnyc\b|brazil|mexico"
 
@@ -170,7 +170,8 @@ def classify(j, every=False):
     tech = bool(not re.search(NOT_ENG, t) and (core or re.search(SOFT, t)))
     if not tech and not every:
         return None
-    yrs = [int(x) for r in YEARS for x in re.findall(r, d)] + [int(x) for x in re.findall(r"(\d{1,2})\s*(?:\+|(?:-|–|to)\s*\d+)?\s*\+?\s*(?:years|yrs)\b", t)]
+    titled = [int(x) for x in re.findall(r"(\d{1,2})\s*(?:\+|(?:-|–|to)\s*\d+)?\s*\+?\s*(?:years|yrs)\b", t)]
+    yrs = titled or [int(x) for r in YEARS for x in re.findall(r, d)]  # a title that names years knows best
     yrs = min((y for y in yrs if y <= 15), default=None)
     yrs = j["years"] if "years" in j else yrs
     junior, senior = bool(re.search(JUNIOR, t)), bool(re.search(SENIOR, t))

@@ -32,7 +32,7 @@ export function parseCount(s: string) {
 
 /** The same role is often posted once per city. Those show as one job. */
 const roles = new WeakMap<object, string>()
-export const roleOf = (j: Pick<Job, 'company' | 'title'>) => { let r = roles.get(j); if (r === undefined) roles.set(j, r = (j.company + '|' + j.title).toLowerCase().replace(/[^\p{L}\p{N}|+#]+/gu, ' ').trim()); return r }
+export const roleOf = (j: Pick<Job, 'company' | 'title'>) => { let r = roles.get(j); if (r === undefined) roles.set(j, r = (j.company + '|' + j.title).toLowerCase().replace(/[^\p{L}\p{N}|+#]+/gu, ' ').replace(/ ?\| ?/g, '|').trim()); return r }
 
 export const passes = (j: Job, f: Filters, anyBoard = false) => hours(j) <= +f.age * 24
   && (f.kind === 'all' || j.kind !== 'other')
