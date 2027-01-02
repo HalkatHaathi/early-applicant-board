@@ -14,6 +14,7 @@ PORT = int(os.environ.get("BOARD_PORT") or 4317)
 SITE = os.environ.get("BOARD_SITE") or "https://halkathaathi.github.io/early-applicant-board/"
 HOME = Path(os.environ.get("BOARD_HOME") or Path.home() / ".early-applicant-board")
 MODEL = os.environ.get("BOARD_MODEL") or "claude-sonnet-5-6"  # Sonnet 5.6
+VERSION = 2  # the page refuses uploads from an older helper, see OLDEST in web/src/lib/helper.ts
 LOCK = threading.RLock()
 LINKEDIN = threading.Lock()
 READING = threading.Lock()
@@ -157,6 +158,7 @@ def read_file(path):
 def combine(p, new, match):
     """Add what is new in another resume. Everything already in the profile stays as it is. Returns what differs."""
     low = lambda x: re.sub(r"\s+", " ", str(x or "")).strip().lower()
+    words = lambda x: [w for w in re.findall(r"[^\W_]+", low(x)) if w not in ("in", "of", "the", "and", "to")]
     notes = []
     for k in ("name", "headline", "email", "phone", "location", "summary"):
         if not p.get(k):
@@ -180,7 +182,7 @@ def combine(p, new, match):
                     if not old[k]:
                         old[k] = e[k]
                 for k in ("dates", "sub"):
-                    if low(e[k]) and low(e[k]) != low(old[k]):
+                    if words(e[k]) and words(e[k]) != words(old[k]):
                         notes.append(f"{old['heading']}: the new resume says “{e[k]}”. Kept “{old[k]}”.")
                 old["bullets"] += bullets
                 continue
@@ -542,7 +544,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/state":
             with LOCK:
                 drafts = read("drafts.json", {})
-                return self.send(200, {"profile": read("profile.json", None), "parsing": read("parsing.json", {"state": "none"}), "claude": bool(claude_path()), "mindcase": bool(read("settings.json", {}).get("mindcase")),
+                return self.send(200, {"profile": read("profile.json", None), "parsing": read("parsing.json", {"state": "none"}), "version": VERSION, "claude": bool(claude_path()), "mindcase": bool(read("settings.json", {}).get("mindcase")),
                                        "drafts": sorted(drafts.values(), key=lambda d: -d["created"])})
         m = re.fullmatch(r"/api/drafts/(\w+)/resume\.(html|pdf)", path)
         if m:
@@ -629,7 +631,8 @@ class Handler(BaseHTTPRequestHandler):
                 for n in ("profile.json", "parsing.json", "drafts.json", "answers.json"):
                     (HOME / n).unlink(missing_ok=True)
                 shutil.rmtree(HOME / "resume", ignore_errors=True)
-                shutil.rmtree(HOME / "send", ignore_errors=True)
+                for n in ("send", "browser"):  # left over from form filling, which was removed
+                    shutil.rmtree(HOME / n, ignore_errors=True)
             return None
         if path == "/api/drafts":
             job = {k: body["job"].get(k) for k in ("id", "title", "company", "url", "loc", "source", "posted", "linkedin", "apply")}

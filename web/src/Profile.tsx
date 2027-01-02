@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { ago, type Marks } from '@/lib/board'
-import type { Entry, Helper, Profile } from '@/lib/helper'
+import { OLDEST, type Entry, type Helper, type Profile } from '@/lib/helper'
 import { cn } from '@/lib/utils'
 import { Setup } from './Setup'
 
@@ -75,7 +75,7 @@ export function ProfilePage({ helper, marks }: { helper: Helper; marks: Marks })
   return <Shell>
     <div><h2 className="text-2xl font-semibold tracking-tight">Profile</h2><p className="mt-1 text-muted-foreground">{p ? `Every tailored resume uses only what is written here. Last saved ${ago(p.updated * 1000)}.` : 'Upload your resumes once. Every tailored version is built from them.'}</p></div>
     {!state.claude && <Alert variant="destructive"><TriangleAlert /><AlertTitle>Claude Code was not found on this Mac</AlertTitle><AlertDescription>Install it and sign in with your Claude account, then restart the helper.</AlertDescription></Alert>}
-    <Upload helper={helper} profile={p} dirty={dirty} />
+    {(state.version ?? 1) < OLDEST ? <Alert><TriangleAlert /><AlertTitle>Restart the helper to add resumes</AlertTitle><AlertDescription>An update is waiting. Close the helper’s Terminal window, then double-click start.command. Adding a resume before that would replace your whole profile, so it’s turned off.</AlertDescription></Alert> : <Upload helper={helper} profile={p} dirty={dirty} />}
     {p && <fieldset disabled={state.parsing.state === 'working'} className="grid min-w-0 gap-6 disabled:opacity-60">
       <Card><CardHeader><CardTitle>Contact</CardTitle></CardHeader><CardContent className="grid gap-4 sm:grid-cols-2">
         <Field label="Name" value={p.name} onChange={v => edit(d => { d.name = v })} /><Field label="Location" value={p.location} onChange={v => edit(d => { d.location = v })} />
