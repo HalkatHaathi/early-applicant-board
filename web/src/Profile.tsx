@@ -54,6 +54,20 @@ function AddSection({ taken, onAdd }: { taken: string[]; onAdd: (t: string) => v
   </CardContent></Card>
 }
 
+const USUAL = ['Which countries can you work in without visa sponsorship?', 'Will you need visa sponsorship now or later?', 'When can you start?', 'What is your notice period?', 'What salary do you expect?', 'Are you willing to relocate?', 'How did you hear about us?']
+/** What a resume can't answer. Applications use these, and leave a question blank when it isn't here. */
+function Answers({ helper }: { helper: Helper }) {
+  const saved = helper.state!.answers, full = () => [...saved, ...USUAL.filter(q => !saved.some(x => x.question === q)).map(question => ({ question, answer: '' }))]
+  const [rows, setRows] = useState(full), [dirty, setDirty] = useState(false)
+  useEffect(() => { if (!dirty) setRows(full()) }, [JSON.stringify(saved), dirty])
+  const set = (fn: (r: typeof rows) => typeof rows) => { setDirty(true); setRows(fn) }
+  const save = async () => { try { await helper.post('answers', { answers: rows.filter(x => x.question.trim() && x.answer.trim()) }); setDirty(false); toast.success('Answers saved') } catch (e) { toast.error((e as Error).message) } }
+  return <Card id="answers"><CardHeader><CardTitle>Saved answers</CardTitle><CardDescription>Used when filling applications. Anything you leave empty stays blank in the form for you to answer.</CardDescription></CardHeader><CardContent className="grid gap-4">
+    {rows.map((x, i) => USUAL.includes(x.question) ? <Label key={i} className="grid gap-1.5">{x.question}<Input className="font-normal" value={x.answer} onChange={e => set(r => r.map((y, k) => k === i ? { ...y, answer: e.target.value } : y))} /></Label>
+      : <div key={i} className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]"><Input aria-label={`Question ${i + 1}`} placeholder="Question" value={x.question} onChange={e => set(r => r.map((y, k) => k === i ? { ...y, question: e.target.value } : y))} /><Input aria-label={`Answer ${i + 1}`} placeholder="Your answer" value={x.answer} onChange={e => set(r => r.map((y, k) => k === i ? { ...y, answer: e.target.value } : y))} /><Remove label={`Remove question ${i + 1}`} onClick={() => set(r => r.filter((_, k) => k !== i))} /></div>)}
+    <div className="flex flex-wrap gap-2"><AddButton onClick={() => set(r => [...r, { question: '', answer: '' }])}>Add question</AddButton><Button size="sm" disabled={!dirty} onClick={save}>Save answers</Button></div></CardContent></Card>
+}
+
 export function ProfilePage({ helper, marks }: { helper: Helper; marks: Marks }) {
   const { state, post } = helper, [p, setP] = useState<Profile | null>(null), [dirty, setDirty] = useState(false), [key, setKey] = useState('')
   useEffect(() => { if (!dirty) setP(state?.profile ? structuredClone(state.profile) : null) }, [state?.profile, dirty])
@@ -93,6 +107,7 @@ export function ProfilePage({ helper, marks }: { helper: Helper; marks: Marks })
           <Remove label={`Remove skill group ${g.group}`} onClick={() => undoable('Skill group removed', d => { d.skills.splice(i, 1) })} /></div>)}
         <AddButton onClick={() => { edit(d => { d.skills.push({ group: '', items: [] }) }); added(`skill-${p.skills.length}`) }}>Add skill group</AddButton></CardContent></Card>
     </>}
+    {p && <Answers helper={helper} />}
     <Card><CardHeader><CardTitle>LinkedIn job descriptions</CardTitle><CardDescription>{state.mindcase ? 'Your Mindcase key is saved on this Mac, so LinkedIn jobs can be tailored without pasting.' : 'Add your Mindcase key and LinkedIn descriptions load by themselves. Without it, you paste each one. The key is saved only on this Mac.'}</CardDescription></CardHeader>
       <CardContent><form className="flex flex-wrap gap-2" onSubmit={async e => { e.preventDefault(); try { await post('settings', { mindcase: key }); setKey(''); toast.success(key ? 'Key saved on this Mac' : 'Key removed') } catch (x) { toast.error((x as Error).message) } }}>
         <Input type="password" autoComplete="off" aria-label="Mindcase key" placeholder={state.mindcase ? 'Saved. Leave empty to remove' : 'Mindcase key'} value={key} onChange={e => setKey(e.target.value)} className="max-w-xs" /><Button variant="outline" disabled={!key && !state.mindcase}>{state.mindcase && !key ? 'Remove key' : 'Save key'}</Button></form></CardContent></Card>
