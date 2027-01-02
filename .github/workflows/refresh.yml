@@ -1,7 +1,7 @@
 name: Refresh job board
 on:
   schedule:
-    - cron: "17 */2 * * *"   # every 2 hours
+    - cron: "2-59/5 * * * *"   # every 5 minutes, GitHub's minimum; it often starts late or skips runs
   workflow_dispatch:
 permissions:
   contents: read
@@ -24,8 +24,10 @@ jobs:
           key: state-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: state-
       - name: Collect jobs
-        run: python3 -u collect.py --discover 40 --yc 240 --minutes 6
-      - run: cp jobs.json site/
+        env:
+          MINDCASE_API_KEY: ${{ secrets.MINDCASE_API_KEY }}
+        run: python3 -u collect.py --discover 5 --minutes 6
+      - run: cp jobs.json live.json site/
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site

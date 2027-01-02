@@ -2,7 +2,8 @@
 
 Sources: YC companies marked as hiring (yc-oss list) -> their public Ashby,
 Greenhouse or Lever feed; the same companies' pages on YC's own job board;
-plus Hacker News "Who is hiring". YC's list shows when a post was last bumped,
+plus Hacker News "Who is hiring", and LinkedIn jobs from Mindcase
+when MINDCASE_API_KEY is set. YC's list shows when a post was last bumped,
 so this reads its real creation date instead.
 state.json remembers each company's feed and when each job was first seen.
 Usage: python3 -I collect.py [--discover N] [--yc N]
@@ -14,6 +15,7 @@ import urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone, timedelta
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+LIVE = os.path.join(HERE, "live.json")
 SEED = os.path.join(HERE, "feeds.json")  # known company feeds, used when there is no state.json
 YC_SEED = os.path.join(HERE, "yc.json")  # a full read of YC pages, used until each page is re-read
 STATE, OUT = os.path.join(HERE, "state.json"), os.path.join(HERE, "jobs.json")
@@ -254,6 +256,65 @@ def norm(company, title):
     return re.sub(r"[^a-z0-9]+", "", (company + re.sub(r"[(\[].*?[)\]]", "", title)).lower())
 
 
+MC = "https://api.mindcase.co/v1"
+
+
+def mindcase(key):
+    """LinkedIn jobs with applicant counts, from Mindcase's free "AI jobs in India" list (updated once a day)."""
+    def call(path, body=None):
+        req = urllib.request.Request(MC + path, data=json.dumps(body).encode() if body else None, headers={
+            "Authorization": "Bearer " + key, "Content-Type": "application/json", "User-Agent": "job-tracker/1.0"})
+        with urllib.request.urlopen(req, timeout=90) as r:
+            return json.load(r)
+    job = call("/data/ai-jobs/india/run?wait=true", {"params": {"companyTypes": ["Startups (under 200 staff)"], "maxResults": 0}})
+    for _ in range(40):
+        if job.get("status") == "completed":
+            break
+        if job.get("status") not in ("running", "queued", "pending", None):
+            raise RuntimeError("ended as " + str(job.get("status")))
+        time.sleep(3)
+        job = dict(call(f"/jobs/{job['job_id']}/results"), job_id=job["job_id"])
+    else:
+        raise RuntimeError("still running after 2 minutes")
+    charged = job.get("usd_charged") or 0
+    if not job.get("row_count"):
+        return [], charged
+    out = []
+    for r in call(f"/jobs/{job['job_id']}/download?format=json"):
+        if not (r.get("jobUrl") and r.get("jobTitle") and r.get("companyName") and r.get("postedAt")):
+            continue
+        remote = "remote" in str(r.get("workplaceType") or "").lower()
+        n = r.get("applicants")
+        out.append(dict(title=r["jobTitle"].strip(), company=r["companyName"].strip(), remote=remote,
+                        loc=", ".join(filter(None, [r.get("city") or r.get("metro"), "India"])) + (" / Remote" if remote else ""),
+                        posted=iso(r["postedAt"]).isoformat(timespec="minutes"), url=r["jobUrl"],
+                        applicants=int(n) if str(n).isdigit() else None))
+    return out, charged
+
+
+def linkedin(st, errors):
+    """Refresh the LinkedIn list every 3 hours and remember each job's earlier count."""
+    key, box = os.environ.get("MINDCASE_API_KEY"), st.setdefault("linkedin", {"at": None, "jobs": []})
+    if not key:
+        return box
+    if box["at"] and NOW - iso(box["at"]) < timedelta(hours=3) or box.get("charged"):
+        return box
+    try:
+        jobs, charged = mindcase(key)
+        if charged:  # the list is meant to be free: stop asking if that ever changes
+            box["charged"] = charged
+            errors.append(f"linkedin: Mindcase charged ${charged}, no longer asking")
+        old = {j["url"]: j for j in box["jobs"]}
+        for j in jobs:
+            o = old.get(j["url"])
+            j["was"] = o["applicants"] if o and o["applicants"] != j["applicants"] else o.get("was") if o else None
+        if jobs:
+            box.update(at=NOW.isoformat(timespec="minutes"), jobs=jobs)
+    except Exception as e:
+        errors.append("linkedin: " + str(e)[:120])
+    return box
+
+
 def hn():
     u = get("https://hacker-news.firebaseio.com/v0/user/whoishiring.json")
     for sid in u["submitted"][:6]:
@@ -285,13 +346,17 @@ def hn():
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("--discover", type=int, default=150)
-    a.add_argument("--yc", type=int, default=250)
+    a.add_argument("--yc", type=int, default=0, help="0 = one page per minute since the last run")
     a.add_argument("--minutes", type=float, default=12, help="stop reading YC company pages after this long")
     a = a.parse_args()
     began = time.time()
     n = a.discover
     st = json.load(open(STATE)) if os.path.exists(STATE) else {
         "feeds": json.load(open(SEED)) if os.path.exists(SEED) else {}, "seen": {}, "runs": 0}
+    if not a.yc:
+        idle = (NOW - iso(st["last"])).total_seconds() / 60 if st.get("last") else 240
+        a.yc = int(min(240, max(8, idle)))
+    st["last"] = NOW.isoformat()
     comps = {c["slug"]: c for c in get(YC)}
     yc = list(comps)
     for line in open(EXTRA):
@@ -356,7 +421,7 @@ def main():
         for j in jobs:
             old = created.get(norm(c["name"], j["title"]))
             old = old if old and iso(old) < j["posted"] - timedelta(days=7) else None
-            add(j, c["name"], f[0].capitalize(), dict(batch=c["batch"], size=c.get("team_size"), about=c.get("one_liner"), yc=c["url"], reposted=old))
+            add(j, c["name"], f[0].capitalize(), dict(batch=c["batch"], size=c.get("team_size") if c["id"] else None, about=c.get("one_liner"), yc=c["url"], reposted=old))
     have = {norm(r["company"], r["title"]) for r in rows}
     for s, v in store.items():
         c = comps.get(s)
@@ -371,15 +436,31 @@ def main():
             add(j, j["company"], "Hacker News", dict(batch=None, size=None, about=None, yc=None, reposted=None))
     except Exception as e:
         errors.append("hackernews: " + str(e))
+    box = linkedin(st, errors)
+    counts = {norm(j["company"], j["title"]): j for j in box["jobs"] if j["applicants"] is not None}
+    have = {norm(r["company"], r["title"]) for r in rows}
+    for j in box["jobs"]:
+        if norm(j["company"], j["title"]) not in have:
+            add(dict(j, desc="", posted=iso(j["posted"]), pay=None, type=None), j["company"], "LinkedIn",
+                dict(batch=None, size=None, about=None, yc=None, reposted=None))
+    for r in rows:  # also fills in jobs found elsewhere that are on LinkedIn under the same company and title
+        j = counts.get(norm(r["company"], r["title"]))
+        if j:
+            r.update(applicants=j["applicants"], was=j.get("was"), countAt=box["at"], linkedin=j["url"])
     rows = list({r["id"]: r for r in rows}.values())
     rows.sort(key=lambda r: r["posted"], reverse=True)
     st["seen"] = {u: t for u, t in st["seen"].items() if iso(t) > NOW - timedelta(days=120)}
     st["runs"] += 1
     meta = dict(updated=NOW.isoformat(timespec="minutes"), companiesChecked=len(st["feeds"]), companiesHiring=len(yc), others=sum(1 for s, f in st["feeds"].items() if f and s.startswith("x-")),
-                feeds=sum(1 for f in st["feeds"].values() if f), ycRead=sum(1 for v in store.values() if v["at"]), hnThread=thread, errors=len(errors), ycErrors=sum(e.startswith("yc:") for e in errors))
+                feeds=sum(1 for f in st["feeds"].values() if f), ycRead=sum(1 for v in store.values() if v["at"]), hnThread=thread, linkedin=box["at"], errors=len(errors), ycErrors=sum(e.startswith("yc:") for e in errors))
     if not rows:
         raise SystemExit("no jobs collected, keeping the previous jobs.json: %s" % errors[:5])
-    for path, data in ((OUT, dict(meta=meta, jobs=rows)), (STATE, st)):
+    # what the page needs to check company feeds itself while it is open
+    live = dict(rules=dict(CORE=CORE, SOFT=SOFT, JUNIOR=JUNIOR, SENIOR=SENIOR, NOT_ENG=NOT_ENG, INDIA=INDIA, ELSEWHERE=ELSEWHERE),
+                feeds=[dict(ats=f[0], slug=f[1], company=comps[s]["name"], batch=comps[s]["batch"],
+                            size=comps[s].get("team_size") if comps[s]["id"] else None, about=comps[s].get("one_liner"))
+                       for s, f in st["feeds"].items() if f and s in comps])
+    for path, data in ((LIVE, live), (OUT, dict(meta=meta, jobs=rows)), (STATE, st)):
         with open(path + ".tmp", "w") as fh:
             json.dump(data, fh, ensure_ascii=False, indent=0)
         os.replace(path + ".tmp", path)

@@ -2,3 +2,5 @@ state.json
 jobs.json
 site/jobs.json
 __pycache__/
+live.json
+site/live.json

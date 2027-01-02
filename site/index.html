@@ -1,95 +1,56 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <title>Early applicant board</title>
-<meta name="claude:search" content="A job board of fresh AI and software roles at Y Combinator startups and Hacker News hiring posts, newest first. Filter by age, place and level, open the original post, note the applicant count, and mark jobs applied or skipped. White page with large red ages beside each job. Also called a startup job tracker.">
+<meta name="description" content="Fresh AI and software jobs at startups, newest first, with filters for job board, place and level.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,600&display=swap">
-<style>
-:root{color-scheme:light dark;--bg:light-dark(#fff,#0f1217);--ink:light-dark(#10131a,#eceef2);--soft:light-dark(#565d6b,#a3abb9);--line:light-dark(#d9dce2,#2c323d);--hot:light-dark(#c1121f,#ff6b73);--blue:light-dark(#0b4f8a,#7fbcf2);--wash:light-dark(#eef4fa,#172230)}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
-*{box-sizing:border-box;min-width:0}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Literata,Georgia,serif;overflow-x:clip}
-.band{max-width:1240px;margin:auto;padding:0 max(16px,4vw)}
-header{padding-top:28px!important}
-h1{font-size:clamp(32px,5vw,46px);line-height:1.05;font-weight:600;margin:0 0 8px}
-p{margin:0;max-width:68ch}.soft{color:var(--soft)}
-#bar{background:var(--wash);margin:20px 0 0;padding:12px 0}
-#bar form{display:flex;flex-wrap:wrap;gap:10px}
-label{display:grid;font-size:14px;color:var(--soft);flex:1 1 140px}
-label.wide{flex:2 1 220px}
-input,select,button{font:16px Literata,Georgia,serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:4px;min-height:44px;padding:0 10px;width:100%}
-button{width:auto;cursor:pointer}button[aria-pressed=true]{background:var(--blue);color:var(--bg);border-color:var(--blue)}
-:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
-#n{padding:16px 0 4px}
-article{display:grid;grid-template-columns:96px minmax(0,1fr) 250px;gap:20px;padding:18px 0;border-top:1px solid var(--line)}
-.age{font-size:36px;line-height:1;font-weight:600;color:var(--soft)}.age.new{color:var(--hot)}
-.age small{display:block;font-size:14px;font-weight:400;margin-top:6px;color:var(--soft)}
-h2{font-size:20px;line-height:1.25;margin:0;font-weight:600}a{color:var(--blue)}
-h2 a{text-decoration-thickness:1px;text-underline-offset:3px}
-article p{font-size:15px;margin-top:4px;overflow-wrap:anywhere}
-.old{color:var(--hot)}
-.act{display:flex;flex-wrap:wrap;gap:8px;align-content:start}
-.act label{flex:1 1 100%}.act a{flex:1 1 100%;font-size:15px;padding:6px 0}
-#more{margin:20px 0 48px}
-@media(max-width:760px){article{grid-template-columns:72px minmax(0,1fr);gap:12px}.age{font-size:28px}.act{grid-column:1/-1}.act label,.act a{flex:1 1 150px}}
-</style></head><body>
-<header class="band"><h1>Early applicant board</h1><p id="sub" class="soft">Loading jobs…</p></header>
-<div id="bar"><form class="band" id="f">
-<label class="wide">Search<input id="q" type="search" placeholder="Company, title or place"></label>
-<label>Posted within<select id="age"><option value="1">24 hours</option><option value="3">3 days</option><option value="7">7 days</option><option value="30" selected>30 days</option></select></label>
-<label>Where<select id="where"><option value="me">Open to you</option><option value="open">India, remote</option><option value="India">India</option><option value="all">Anywhere</option></select></label>
-<label>Level<select id="level"><option value="ok">Not senior</option><option value="Junior">Intern or junior</option><option value="all">All levels</option></select></label>
-<label>Order<select id="sort"><option value="new">Newest first</option><option value="fit">Best fit first</option><option value="few">Fewest applicants first</option></select></label>
-<label>Show<select id="show"><option value="todo">To apply</option><option value="applied">Applied</option><option value="skip">Skipped</option></select></label>
-</form></div>
-<main class="band"><p class="soft" style="padding-top:16px">“Open to you” means in India, remote without a region limit, or abroad where the post mentions a visa or needs none.</p><p id="n" class="soft" role="status"></p><div id="list"></div><button id="more" hidden>Show 50 more</button></main>
-<script>
-{
-const $=i=>document.getElementById(i),KEY='board-filters',ids=['q','age','where','level','sort','show'];
-let jobs=[],marks={},store=null,lim=50;
-const el=(t,p={},...k)=>{const e=Object.assign(document.createElement(t),p);e.append(...k.filter(x=>x!=null&&x!==''));return e};
-const hrs=j=>Math.max(0,(Date.now()-new Date(j.posted))/36e5);
-const ageText=h=>h<1?'<1h':h<48?Math.floor(h)+'h':Math.floor(h/24)+'d';
-const safe=u=>/^https:\/\//.test(u||'')?u:'#';
-const mark=j=>marks[j.id]||{};
-const count=j=>mark(j).count??j.applicants??null;
-async function save(j,p){const m={...mark(j),...p};marks={...marks,[j.id]:m};
-  if(store)try{await store.doc(j.id).set(m)}catch(e){$('n').textContent='That change could not be saved. Try again.'}
-  else if(!window.claude)try{localStorage.setItem('board-marks',JSON.stringify(marks))}catch{}}
-function row(j){
-  const h=hrs(j),m=mark(j),facts=[j.company,j.batch&&'YC '+j.batch,j.size&&j.size+' people',j.loc].filter(Boolean).join(' · ');
-  const fine=[j.pay,j.years!=null&&(j.years?`asks ${j.years}+ years`:'new grads OK'),j.where==='Remote, region limits'&&'remote with region limits',j.visa==='open'&&'no US visa needed',j.visa==='yes'&&'sponsors visas',j.visa==='no'&&j.where!=='India'&&'US work rights needed','via '+j.source,'fit '+j.fit+' of 100'].filter(Boolean).join(' · ');
-  const inp=el('input',{type:'number',min:0,id:'c-'+j.id,value:count(j)??'',placeholder:'Not known'});
-  inp.onchange=()=>save(j,{count:inp.value===''?null:+inp.value});
-  const btn=(s,t)=>{const b=el('button',{type:'button',textContent:t});b.setAttribute('aria-pressed',m.status===s);b.onclick=()=>{save(j,{status:m.status===s?null:s,at:new Date().toISOString()});draw()};return b};
-  const li='https://www.linkedin.com/jobs/search/?sortBy=DD&keywords='+encodeURIComponent(j.company+' '+j.title);
-  return el('article',{},
-    el('div',{className:'age'+(h<24?' new':'')},ageText(h),el('small',{textContent:h<24?'fresh':'since posted'})),
-    el('div',{},el('h2',{},el('a',{href:safe(j.url),target:'_blank',rel:'noopener',textContent:j.title})),el('p',{textContent:facts}),j.about?el('p',{className:'soft',textContent:j.about}):null,el('p',{className:'soft',textContent:fine}),j.reposted?el('p',{className:'old',textContent:'Not as new as it looks: first listed on YC around '+new Date(j.reposted).toLocaleDateString([],{month:'short',year:'numeric'})}):null),
-    el('div',{className:'act'},btn('applied','Applied'),btn('skip','Skip'),el('label',{},'Applicants',inp),el('a',{href:li,target:'_blank',rel:'noopener',textContent:'Find its count on LinkedIn'})));
-}
-function draw(){
-  const v=Object.fromEntries(ids.map(i=>[i,$(i).value])),q=v.q.trim().toLowerCase();
-  let r=jobs.filter(j=>hrs(j)<=v.age*24
-    &&(v.where==='all'||(v.where==='me'?j.where==='India'||j.where==='Remote'||j.visa==='yes'||j.visa==='open':v.where==='India'?j.where==='India':j.where==='India'||j.where==='Remote'))
-    &&(v.level==='all'||(v.level==='Junior'?j.level==='Junior':j.level!=='Senior'&&!(j.years>=4)))
-    &&(v.show==='todo'?!mark(j).status:mark(j).status===v.show)
-    &&(!q||[j.company,j.title,j.loc].join(' ').toLowerCase().includes(q)));
-  if(v.sort==='fit')r.sort((a,b)=>b.fit-a.fit||hrs(a)-hrs(b));
-  if(v.sort==='few')r.sort((a,b)=>(count(a)??1e9)-(count(b)??1e9)||hrs(a)-hrs(b));
-  $('n').textContent=r.length?`${r.length} jobs match`:'Nothing matches. Widen the time or place.';
-  $('list').replaceChildren(...r.slice(0,lim).map(row));$('more').hidden=r.length<=lim;
-  try{localStorage.setItem(KEY,JSON.stringify(v))}catch{}
-}
-try{const s=JSON.parse(localStorage.getItem(KEY)||'{}');ids.forEach(i=>{if(s[i]!=null){$(i).value=s[i];if(!$(i).value&&i!=='q')$(i).selectedIndex=0}})}catch{}
-$('f').onsubmit=e=>e.preventDefault();
-$('f').oninput=()=>{lim=50;draw()};$('more').onclick=()=>{lim+=50;draw()};
-fetch('jobs.json').then(r=>r.json()).then(d=>{jobs=d.jobs;const m=d.meta;
-  $('sub').textContent=`Last checked ${new Date(m.updated).toLocaleString([],{dateStyle:'medium',timeStyle:'short'})}. Covers ${m.companiesHiring.toLocaleString()} hiring YC startups, ${m.others||0} other startups and ${(m.hnThread||'Hacker News').replace('Ask HN: ','Hacker News, ')}.`;draw()})
- .catch(()=>{$('sub').textContent='The job list did not load. Reload the page.'});
-if(!window.claude)try{marks=JSON.parse(localStorage.getItem('board-marks')||'{}')}catch{}
-(async()=>{try{const db=await window.claude?.use('db'),user=await window.claude?.use('user');if(!db||!user)return;
-  const c=db.collection('data/users/'+await user.id());
-  c.onSnapshot(s=>{const n={};s.docs.forEach(x=>n[x.id]=x.data());marks=n;if(jobs.length&&!document.activeElement?.id?.startsWith('c-'))draw()},()=>{});store=c}catch{}})();
-}
-</script></body></html>
+<meta name="color-scheme" content="light">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b5d46'/%3E%3Cpath d='M16 8v8l5 4' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400..700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<svg hidden><defs>
+<symbol id="i-search" viewBox="0 0 20 20"><circle cx="9" cy="9" r="5.5"/><path d="m13.2 13.2 3.8 3.8"/></symbol>
+<symbol id="i-sync" viewBox="0 0 20 20"><path d="M16 10a6 6 0 1 1-1.8-4.3L16 7.5M16 3.5v4h-4"/></symbol>
+<symbol id="i-check" viewBox="0 0 20 20"><path d="m4.5 10.5 3.5 3.5 7.5-8"/></symbol>
+<symbol id="i-x" viewBox="0 0 20 20"><path d="m5.5 5.5 9 9m0-9-9 9"/></symbol>
+<symbol id="i-filter" viewBox="0 0 20 20"><path d="M3 6h14M6 10h8M8.5 14h3"/></symbol>
+</defs></svg>
+<a class="skip" href="#list">Skip to jobs</a>
+<header class="top">
+  <h1>Early applicant board</h1>
+  <div class="fresh"><p id="status" role="status">Loading jobs</p><button id="check" type="button" class="btn"><svg><use href="#i-sync"/></svg><span>Check now</span></button></div>
+</header>
+<div class="shell">
+  <aside>
+    <button id="toggle" type="button" class="btn" aria-expanded="false" aria-controls="filters"><svg><use href="#i-filter"/></svg><span>Filters</span><b id="active" hidden></b></button>
+    <form id="filters">
+      <fieldset id="boards"><legend>Job board</legend></fieldset>
+      <label class="opt"><input type="checkbox" id="yc"><span>YC startups only</span></label>
+      <fieldset><legend>Where</legend>
+        <label class="opt"><input type="radio" name="where" value="me" checked><span>Open to you<small>India, remote, or abroad with a visa route</small></span></label>
+        <label class="opt"><input type="radio" name="where" value="open"><span>India or remote</span></label>
+        <label class="opt"><input type="radio" name="where" value="India"><span>India</span></label>
+        <label class="opt"><input type="radio" name="where" value="all"><span>Anywhere</span></label></fieldset>
+      <fieldset><legend>Level</legend>
+        <label class="opt"><input type="radio" name="level" value="ok" checked><span>Not senior<small>Hides roles asking for 4 or more years</small></span></label>
+        <label class="opt"><input type="radio" name="level" value="Junior"><span>Intern or junior</span></label>
+        <label class="opt"><input type="radio" name="level" value="all"><span>All levels</span></label></fieldset>
+      <fieldset><legend>Posted within</legend><div class="seg">
+        <label><input type="radio" name="age" value="1"><span>24h</span></label><label><input type="radio" name="age" value="3"><span>3d</span></label><label><input type="radio" name="age" value="7"><span>7d</span></label><label><input type="radio" name="age" value="30" checked><span>30d</span></label></div></fieldset>
+      <button id="reset" type="button" class="link">Reset filters</button>
+    </form>
+  </aside>
+  <main>
+    <div class="tools">
+      <label class="search"><svg><use href="#i-search"/></svg><span class="vh">Search jobs</span><input id="q" type="search" placeholder="Search company, title or place" autocomplete="off"></label>
+      <label class="sort"><span>Sort by</span><select id="sort"><option value="new">Newest</option><option value="fit">Best fit</option><option value="few">Fewest applicants</option></select></label>
+    </div>
+    <div class="tabs" role="group" aria-label="Your list"><button type="button" data-show="todo" aria-pressed="true">To apply <b></b></button><button type="button" data-show="applied" aria-pressed="false">Applied <b></b></button><button type="button" data-show="skip" aria-pressed="false">Skipped <b></b></button></div>
+    <div id="list" tabindex="-1"><div class="ghost"></div><div class="ghost"></div><div class="ghost"></div><div class="ghost"></div></div>
+    <button id="more" type="button" class="btn" hidden>Show 50 more</button>
+  </main>
+</div>
+<div id="toast" role="status" hidden><span></span><button type="button" class="link">Undo</button></div>
+<script src="live.js"></script><script src="app.js"></script>
+</body></html>
