@@ -297,12 +297,16 @@ YC_LISTS = ["/jobs", "/jobs/role/software-engineer", "/jobs/role/software-engine
             "/jobs/role/science/remote", "/jobs/role/product-manager", "/jobs/location/india", "/jobs/role/support/remote"]
 
 
-def yc_update(store, slugs, errors, lists=True):
+def yc_update(store, slugs, errors, deadline, lists=True):
     """store: {slug: {"at": last read, "jobs": {url: job}}}. Keeps the first posted estimate."""
+    refused = []
     def one(s):
+        if len(refused) >= 3 or time.time() > deadline:  # YC is refusing or time is up: the next run reads this page
+            return s, None
         try:
             return s, yc_page(f"/companies/{s}/jobs")
         except Exception as e:
+            refused.append(s)
             return s, e
     def keep(old, jobs):
         for j in jobs:
@@ -318,6 +322,8 @@ def yc_update(store, slugs, errors, lists=True):
             errors.append("yc:" + path)
     with cf.ThreadPoolExecutor(2) as ex:
         for s, jobs in ex.map(one, slugs):
+            if jobs is None:
+                continue
             if isinstance(jobs, Exception):
                 errors.append("yc:" + s)
                 continue
@@ -378,6 +384,7 @@ def linkedin(st, errors):
     if box["at"] and box.get("v") == 2 and NOW - iso(box["at"]) < timedelta(hours=float(os.environ.get("LINKEDIN_HOURS") or 3)) or box.get("charged"):
         return box
     try:
+        t = time.time()
         jobs, charged = mindcase(key)
         for kind, name in (("startup", "Startups (under 200 staff)"), ("product", "Product and tech companies")):
             try:
@@ -393,6 +400,7 @@ def linkedin(st, errors):
         if charged:  # the list is meant to be free: stop asking if that ever changes
             box["charged"] = charged
             errors.append(f"linkedin: Mindcase charged ${charged}, no longer asking")
+        print(f"linkedin: list read in {time.time() - t:.0f}s")
         old = {j["url"]: j for j in box["jobs"]}
         for j in jobs:
             o = old.get(j["url"])
@@ -489,9 +497,10 @@ def main():
         if i and time.time() - began > a.minutes * 60:
             break
         before = len(errors)
-        yc_update(store, due[i:i + 40], errors, lists=i == 0)
-        if len(errors) - before > 10:  # being refused: leave the rest for the next run
+        yc_update(store, due[i:i + 40], errors, began + a.minutes * 60, lists=i == 0)
+        if sum(e.startswith("yc:") for e in errors[before:]) >= 3:  # being refused: leave the rest for the next run
             break
+    print(f"yc: {sum(v['at'] >= NOW.isoformat(timespec='minutes') for v in store.values())} of {len(due)} due pages read in {time.time() - began:.0f}s")
     created = {norm(j["company"], j["title"]): j["posted"] for c in store.values() for j in c["jobs"].values()}
     names = sweep.result()
     print(f'collected in {time.time() - began:.0f}s')

@@ -30,7 +30,7 @@ jobs:
         env:
           MINDCASE_API_KEY: ${{ secrets.MINDCASE_API_KEY }}
           LINKEDIN_HOURS: ${{ inputs.linkedin_hours }}
-        run: python3 -u collect.py --discover 5 --minutes 6
+        run: python3 -u collect.py --discover 5 --minutes 4
       - uses: actions/setup-node@v6
         with:
           node-version: 22
