@@ -565,7 +565,7 @@ def main():
     print(f"linkedin: {len(box['jobs'])} listed, {len(li)} on the board, {len(known)} board jobs with a count, "
           f"{sum(n <= 25 for n in known)} at 25 or fewer, {sum(r.get('was') is not None for r in rows)} changed;",
           [(r["title"][:40], r["company"], r["loc"], r["level"], r["posted"][:10], r.get("applicants")) for r in li[:6]])
-    print(f"linkedin: years known for {sum(r['years'] is not None for r in li)} of {len(li)}, senior {sum(r['level'] == 'Senior' for r in li)}")
+    print(f"linkedin: years known for {sum(r.get('years') is not None for r in li)} of {len(li)}, senior {sum(r['level'] == 'Senior' for r in li)}")
     print(json.dumps(meta), len(rows), "jobs,", len(more), "other roles;", errors[:8])
 
 
