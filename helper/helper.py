@@ -13,7 +13,7 @@ from pathlib import Path
 PORT = int(os.environ.get("BOARD_PORT") or 4317)
 SITE = os.environ.get("BOARD_SITE") or "https://halkathaathi.github.io/early-applicant-board/"
 HOME = Path(os.environ.get("BOARD_HOME") or Path.home() / ".early-applicant-board")
-MODEL = os.environ.get("BOARD_MODEL") or "sonnet"
+MODEL = os.environ.get("BOARD_MODEL") or "claude-sonnet-5-6"  # Sonnet 5.6
 LOCK = threading.RLock()
 LINKEDIN = threading.Lock()
 POOL = cf.ThreadPoolExecutor(2)

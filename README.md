@@ -16,4 +16,6 @@ Fresh AI and software jobs at startups, newest first. A GitHub Actions schedule 
 2. Double-click `helper/start.command`, or run `python3 helper/helper.py`. The board opens at http://localhost:4317.
 3. Upload your resume under Profile, then press "Tailor resume" on a job. Review it under Resumes.
 
+It uses Claude Sonnet 5.6. Set `BOARD_MODEL` to use another model.
+
 Your resume, profile and tailored versions are stored in `~/.early-applicant-board`, never in this repository. Employers, titles, dates and skills are copied from your profile, and any number that is not in your original line is flagged. Nothing is ever sent to a company for you.
