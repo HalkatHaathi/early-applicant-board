@@ -352,6 +352,7 @@ Sources, in this order: the person's saved answers, then the resume and contact 
 - For a field with options, each value must be copied exactly from its options.
 - Never guess. Leave these for the person unless a saved answer covers them: work authorization, visa sponsorship, salary, notice period, start date, relocation, home address, date of birth, age, how they heard about the job, references, and anything about gender, pronouns, race, religion, disability, veteran status or health.
 - Always leave agreements, consents, certifications, signatures and marketing opt-ins for the person.
+- Current company or title: only if the latest job has no end date or says present. Otherwise leave it.
 - Phone and email exactly as given. If a country code has its own field, still give the full number.
 - For open questions (why this company, tell us about a project), write a short, plain, honest draft in the first person, at most 110 words, from resume facts and the job description only. Set written to true for these, and false for all other answers. Never state feelings or experience the resume does not support.
 - Skip fields that are not questions to the applicant.
@@ -418,18 +419,26 @@ def fill(job_id, fresh):
             os.chmod(resume, 0o600)
             done, left = [], []
             files = [f for f in form.fields if f["kind"] == "file"]
-            cv = next((f for f in files if re.search(r"resume|\bcv\b|curriculum", f["label"] + " " + f["name"], re.I) and not re.search(r"cover", f["name"], re.I)), None)
+            cv = [f for f in files if re.search(r"resume|\bcv\b|curriculum", f["label"] + " " + f["name"], re.I) and not re.search(r"cover", f["name"], re.I)]
+            # the real field first, not a box that only reads the resume to fill in the others
+            cv = min(cv, key=lambda f: (bool(re.search(r"auto.?fill|parse|import", f["label"] + f["name"], re.I)), not f["required"]), default=None)
+            site = set()
             if cv and not cv["value"]:
+                empty = {f["id"] for f in form.fields if not f["value"]}
                 form.attach_file(cv, resume)
-                done.append({"label": "Resume", "value": resume.name, "written": False})
                 time.sleep(3)  # some sites read the resume and fill a few fields themselves
                 form.find(6)
+                site = {f["id"] for f in form.fields if f["value"] and f["id"] in empty and f["kind"] != "file"}
+                if form.shows(resume.name):
+                    done.append({"label": "Resume", "value": resume.name, "written": False})
+                else:
+                    left.append({"label": "Resume", "why": "Check that your PDF is attached. The page doesn’t show its name.", "required": True})
             elif cv:
                 done.append({"label": "Resume", "value": cv["value"], "written": False})
             left += [{"label": f["label"][:120] or "File", "why": "Attach this file yourself if you want to."} for f in files if f is not cv and f["required"]]
             form.read_choices()
             ask_for = [f for f in form.fields if f["kind"] != "file" and not f["value"]]
-            kept = [{"label": f["label"], "value": f["value"], "written": False} for f in form.fields if f["kind"] != "file" and f["value"]]
+            kept = [{"label": f["label"], "value": f["value"], "written": False, "site": f["id"] in site} for f in form.fields if f["kind"] != "file" and f["value"]]
             if not form.fields or not cv and len(ask_for) + len(kept) < 3:
                 return note_apply(job_id, status="no_form", filled=[], left=[], url=form.url, at=time.time())
             facts = {k: p[k] for k in ("name", "headline", "email", "phone", "location", "links")}
@@ -437,12 +446,16 @@ def fill(job_id, fresh):
             for s in facts["sections"]:
                 for e in s["entries"]:
                     e["bullets"] = [b["text"] for b in e["bullets"]]
+            saved = read("answers.json", [])
             slim = [{k: v for k, v in f.items() if k in ("id", "kind", "type", "label", "hint", "options", "required", "max") and v not in (None, "", [])} for f in ask_for]
-            got = ask(FILL_RULES, f"<saved_answers>\n{json.dumps(read('answers.json', []), ensure_ascii=False)}\n</saved_answers>\n<person>\n{json.dumps(facts, ensure_ascii=False)}\n</person>\n<job company={json.dumps(d['job']['company'])} title={json.dumps(d['job']['title'])}>\n{(d.get('jd') or '')[:12000]}\n</job>\n<form>\n{json.dumps(slim, ensure_ascii=False)}\n</form>", ANSWERS) if slim else {"answers": [], "left": []}
+            got = ask(FILL_RULES, f"<saved_answers>\n{json.dumps(saved, ensure_ascii=False)}\n</saved_answers>\n<person>\n{json.dumps(facts, ensure_ascii=False)}\n</person>\n<job company={json.dumps(d['job']['company'])} title={json.dumps(d['job']['title'])}>\n{(d.get('jd') or '')[:12000]}\n</job>\n<form>\n{json.dumps(slim, ensure_ascii=False)}\n</form>", ANSWERS) if slim else {"answers": [], "left": []}
             by, why = {f["id"]: f for f in ask_for}, {x["id"]: x["why"] for x in got["left"]}
             for a in got["answers"]:
                 f, values = by.get(a["id"]), [v.strip() for v in a["values"] if v.strip()]
                 if not f or not values or a["id"] in why:
+                    continue
+                if SENSITIVE.search(f["label"] + " " + " ".join(f.get("options") or [])[:2000]) and not any(SENSITIVE.search(x["question"]) for x in saved):
+                    why[a["id"]] = "Personal, so it’s yours to answer or skip."
                     continue
                 if f["kind"] == "check" or AGREE.search(f["label"]):  # agreements are the person's own to tick
                     why[a["id"]] = "Yours to read and agree to."
@@ -453,7 +466,7 @@ def fill(job_id, fresh):
                     r = repr(e)[:80]
                 if r == "ok":
                     by.pop(a["id"])
-                    done.append({"label": f["label"], "value": ", ".join(values), "written": a["written"] or f["kind"] == "long"})
+                    done.append({"label": f["label"], "value": ", ".join(values), "written": a["written"]})
                 else:
                     why[a["id"]] = f"The form did not accept “{values[0][:60]}”."
             left += [{"label": f["label"], "why": why.get(i) or "No answer found.", "required": f["required"]} for i, f in by.items() if f["required"] or i in why]
@@ -466,6 +479,7 @@ def fill(job_id, fresh):
             note_apply(job_id, status="failed", error=str(e) if isinstance(e, Trouble) else "Unexpected problem: " + repr(e)[:200])
 
 
+SENSITIVE = re.compile(r"\b(gender|sex|pronouns?|race|racial|ethnic\w*|hispanic|latin[oax]|disabilit\w+|disabled|veterans?|religio\w+|sexual\w*|transgender|lgbt\w*|caste|marital|pregnan\w+|date of birth|how old|years of age|18 or older|self.identify)\b", re.I)
 AGREE = re.compile(r"\b(i (agree|consent|certify|acknowledge|confirm|authorize|have read)|privacy (policy|notice)|terms (of|and)|signature|by (checking|submitting|ticking))\b", re.I)
 
 

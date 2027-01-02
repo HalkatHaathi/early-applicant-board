@@ -7,7 +7,7 @@ export type Profile = { name: string; headline: string; email: string; phone: st
 export type Line = { source: string; text: string; was: string; check: string[] }
 export type Resume = { headline: string; summary: string; summaryCheck: string[]; sections: { id: string; title: string; entries: { id: string; heading: string; sub: string; place: string; dates: string; bullets: Line[] }[] }[]; skills: { group: string; items: string[] }[] }
 export type Draft = { id: string; job: Pick<Job, 'id' | 'title' | 'company' | 'url' | 'loc' | 'source' | 'apply' | 'linkedin'>; status: 'queued' | 'working' | 'need_jd' | 'review' | 'ready' | 'applied' | 'failed'; error?: string | null; resume?: Resume; covered?: { need: string; where: string }[]; missing?: string[]; note?: string; dropped?: string[]; jd?: string; apply?: Application; created: number; updated: number }
-export type Application = { status: 'working' | 'ready' | 'no_form' | 'failed'; error?: string | null; filled?: { label: string; value: string; written: boolean }[]; left?: { label: string; why: string; required?: boolean }[]; url?: string; at?: number }
+export type Application = { status: 'working' | 'ready' | 'no_form' | 'failed'; error?: string | null; filled?: { label: string; value: string; written: boolean; site?: boolean }[]; left?: { label: string; why: string; required?: boolean }[]; url?: string; at?: number }
 export type Answer = { question: string; answer: string }
 export type State = { answers: Answer[]; profile: Profile | null; parsing: { state: 'none' | 'working' | 'done' | 'failed'; file?: string; error?: string }; claude: boolean; mindcase: boolean; drafts: Draft[] }
 

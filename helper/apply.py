@@ -13,13 +13,16 @@ FIND = r"""(() => {
   let n = window.__eabN || 0; const out = [], used = new Set();
   const tag = e => { if (!e.dataset.eab) e.dataset.eab = String(++n); return e.dataset.eab };
   const byIds = (e, a) => clean((e.getAttribute(a) || '').split(/\s+/).map(i => e.ownerDocument.getElementById(i)?.textContent || '').join(' '));
-  const around = e => { let p = e.parentElement; for (let i = 0; p && i < 6; i++, p = p.parentElement) { const l = p.querySelector('legend, label, [class*="label" i], [class*="question" i], h3, h4'); if (l && !l.contains(e) && clean(l.textContent)) return clean(l.textContent) } return '' };
-  const own = e => byIds(e, 'aria-labelledby') || clean([...(e.labels || [])].map(l => l.textContent).join(' ')) || clean(e.getAttribute('aria-label'));
+  const around = e => { let p = e.parentElement; for (let i = 0; p && i < 6; i++, p = p.parentElement) { const l = p.querySelector('legend, label, [class*="label" i], [class*="question" i], h3, h4'); if (l && !l.contains(e) && clean(l.textContent)) return seenText(l) } return '' };
+  const seenText = l => clean(l.innerText) || clean(l.textContent);
+  const own = e => byIds(e, 'aria-labelledby') || clean([...(e.labels || [])].map(seenText).join(' ')) || clean(e.getAttribute('aria-label'));
   const label = e => (own(e) || around(e) || clean(e.placeholder) || clean(e.name) || clean(e.id)).slice(0, 400);
   const group = (e, items) => { const f = e.closest('fieldset, [role=radiogroup], [role=group]'); const t = f && (clean(f.querySelector('legend')?.textContent) || own(f)); if (t) return t.slice(0, 400);
     let p = e.parentElement; while (p && !items.every(i => p.contains(i))) p = p.parentElement;
     for (let i = 0; p && i < 4; i++, p = p.parentElement) { const l = [...p.querySelectorAll('legend, label, [class*="label" i], [class*="question" i], h3, h4, p')].find(x => !items.some(i => x.contains(i) || [...(i.labels || [])].includes(x)) && clean(x.textContent)); if (l) return clean(l.textContent).slice(0, 400) } return clean(e.name) };
-  const must = (e, l) => e.required || e.getAttribute('aria-required') === 'true' || /\*\s*$|\(required\)/i.test(l);
+  // a red star is often drawn by the style sheet only
+  const star = e => { let p = e.parentElement; for (let i = 0; p && i < 6; i++, p = p.parentElement) { const ls = [...p.querySelectorAll('label, legend, [class*="label" i], [class*="question" i]')].filter(l => !l.contains(e) && clean(l.textContent)); const l = [...(e.labels || [])].find(x => p.contains(x) && !/radio|checkbox/.test(e.type)) || ls[0]; if (l) return /(^|[\s_-])required/i.test(l.className) || ['::after', '::before'].some(x => /[*✱]/.test(getComputedStyle(l, x).content)) } return false };
+  const must = (e, l) => star(e) || e.required || e.getAttribute('aria-required') === 'true' || /\*\s*$|\(required\)/i.test(l);
   for (const d of docs) {
     for (const e of d.querySelectorAll('input, textarea, select, [role=combobox], [contenteditable=true]')) {
       if (used.has(e) || e.disabled || e.readOnly && e.getAttribute('role') !== 'combobox') continue;
@@ -43,7 +46,7 @@ FIND = r"""(() => {
       const no = [...y.parentElement.querySelectorAll('button')].find(b => clean(b.textContent) === 'No'); if (!no) continue;
       const on = [y, no].find(b => b.getAttribute('aria-pressed') === 'true' || /active|selected/i.test(b.className)); const l = group(y, [y, no]);
       for (const c of y.parentElement.querySelectorAll('input')) { const i = out.findIndex(o => o.n === c.dataset.eab); if (i >= 0) out.splice(i, 1) }
-      out.push({ n: tag(y), kind: 'yesno', label: l, options: ['Yes', 'No'], value: on ? clean(on.textContent) : '', required: /\*\s*$/.test(l) });
+      out.push({ n: tag(y), kind: 'yesno', label: l, options: ['Yes', 'No'], value: on ? clean(on.textContent) : '', required: must(y, l) });
     }
   }
   window.__eabN = n;
@@ -210,6 +213,15 @@ class Form:
                 return self.fields
             last = n
             time.sleep(1)
+
+    def shows(self, name):
+        for s in self.sessions():
+            try:
+                if self.c.js(s, run("const d = [document, ...[...document.querySelectorAll('iframe')].map(f => { try { return f.contentDocument } catch { return null } }).filter(Boolean)]; return d.some(x => x.body?.innerText.includes(F) || [...x.querySelectorAll('input[type=file]')].some(i => i.files[0]?.name === F))", F=name)):
+                    return True
+            except (RuntimeError, TimeoutError):
+                pass
+        return False
 
     def read_choices(self):
         """Opens each drop-down once to see what it offers."""
