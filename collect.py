@@ -464,6 +464,11 @@ def main():
         with open(path + ".tmp", "w") as fh:
             json.dump(data, fh, ensure_ascii=False, indent=0)
         os.replace(path + ".tmp", path)
+    li = [r for r in rows if r["source"] == "LinkedIn"]
+    known = [r["applicants"] for r in rows if r.get("applicants") is not None]
+    print(f"linkedin: {len(box['jobs'])} listed, {len(li)} on the board, {len(known)} board jobs with a count, "
+          f"{sum(n <= 25 for n in known)} at 25 or fewer, {sum(r.get('was') is not None for r in rows)} changed;",
+          [(r["title"][:40], r["company"], r["loc"], r["level"], r["posted"][:10], r.get("applicants")) for r in li[:6]])
     print(json.dumps(meta), len(rows), "jobs;", errors[:8])
 
 
