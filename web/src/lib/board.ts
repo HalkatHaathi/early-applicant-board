@@ -30,6 +30,9 @@ export function parseCount(s: string) {
   return /first|under|fewer|up to|</i.test(s) ? { count: v, label: 'Up to ' + v } : /over|more|\+/i.test(s) ? { count: v, label: v + '+' } : { count: v, label: String(v) }
 }
 
+/** The same role is often posted once per city. Those show as one job. */
+export const roleOf = (j: Pick<Job, 'company' | 'title'>) => (j.company + '|' + j.title).toLowerCase().replace(/[^\p{L}\p{N}|+#]+/gu, ' ').trim()
+
 export const passes = (j: Job, f: Filters, anyBoard = false) => hours(j) <= +f.age * 24
   && (anyBoard || !f.off.includes(j.source)) && (!f.yc || !!j.batch)
   && (f.where === 'all' || (f.where === 'me' ? j.where === 'India' || j.where === 'Remote' || j.visa === 'yes' || j.visa === 'open' : f.where === 'India' ? j.where === 'India' : j.where === 'India' || j.where === 'Remote'))

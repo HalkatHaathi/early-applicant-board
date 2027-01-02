@@ -9,9 +9,10 @@ const LIVE = (() => {
     const t = j.title.toLowerCase(), d = (j.desc || '').toLowerCase(), loc = (j.loc || '').toLowerCase();
     const core = has('CORE', t);
     if (has('NOT_ENG', t) || !(core || has('SOFT', t))) return null;
-    const found = [...d.matchAll(/(\d{1,2})\s*(?:\+|-\s*\d+|–\s*\d+)?\s*(?:years|yrs)(?:'|’)?\s+(?:of\s+)?(?:\w+\s+){0,4}?(?:experience|building|working|in\b)/g)].map(m => +m[1]).filter(y => y <= 15);
+    const all = (r, s) => [...s.matchAll(r)].map(m => +m[1]);
+    const found = [...['YEARS1', 'YEARS2'].flatMap(k => rx[k] ? all(new RegExp(rx[k], 'g'), d) : []), ...all(/(\d{1,2})\s*(?:\+|(?:-|–|to)\s*\d+)?\s*\+?\s*(?:years|yrs)\b/g, t)].filter(y => y <= 15);
     const years = found.length ? Math.min(...found) : null;
-    const junior = has('JUNIOR', t), senior = has('SENIOR', t);
+    const senior = has('SENIOR', t), junior = has('JUNIOR', t) && !(senior && rx.FIRSTJOB && !has('FIRSTJOB', t));
     let where;
     if (has('INDIA', loc)) where = 'India';
     else if (j.remote || loc.includes('remote'))

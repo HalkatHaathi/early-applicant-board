@@ -5,7 +5,7 @@ It serves the board at http://localhost:4317, keeps your resume in ~/.early-appl
 Claude Code app you are already signed in to for the tailoring. Nothing is sent to companies, and your
 resume never goes to GitHub.
 """
-import concurrent.futures as cf, html, json, os, re, secrets, shutil, subprocess, sys, threading, time
+import concurrent.futures as cf, html, ipaddress, json, os, re, secrets, shutil, socket, subprocess, sys, threading, time
 import urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -334,6 +334,61 @@ def plain(s):
     return re.sub(r"\n\s*\n\s*(\n\s*)+", "\n\n", re.sub(r"[ \t\xa0]+", " ", s)).strip()
 
 
+def public(url):
+    """Only ordinary web addresses: never this Mac or the home network."""
+    u = urllib.parse.urlparse(url)
+    try:
+        return u.scheme == "https" and all(ipaddress.ip_address(a[4][0]).is_global for a in socket.getaddrinfo(u.hostname, 443, type=socket.SOCK_STREAM))
+    except (OSError, ValueError, TypeError, UnicodeError):
+        return False
+
+
+class PublicOnly(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return super().redirect_request(req, fp, code, msg, headers, newurl) if public(newurl) else None
+
+
+def posting(x):
+    """Every JobPosting inside a page's structured data."""
+    if isinstance(x, dict):
+        if "JobPosting" in str(x.get("@type")):
+            yield x
+        for v in x.values():
+            yield from posting(v)
+    elif isinstance(x, list):
+        for v in x:
+            yield from posting(v)
+
+
+def company_page(job):
+    """The description on a company's own application page, when that page marks it up as a job posting with the same title."""
+    url = job.get("apply")
+    if not url:
+        return None
+    host = (urllib.parse.urlparse(url).hostname or "").lower()
+    if host in ("jobs.ashbyhq.com", "jobs.lever.co") or host.endswith("greenhouse.io"):
+        return description(dict(job, url=url, source="Greenhouse" if host.endswith("greenhouse.io") else None))
+    if not public(url):
+        return None
+    words = lambda s: set(re.findall(r"[a-z]{2,}", str(s).lower())) - {"engineer", "developer", "and", "of", "the", "in", "remote", "india"}
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (early-applicant-board)"})
+        with urllib.request.build_opener(PublicOnly).open(req, timeout=25) as r:
+            page = r.read(4_000_000).decode("utf-8", "replace")
+        for block in re.findall(r"(?is)<script[^>]*application/ld\+json[^>]*>(.*?)</script>", page):
+            try:
+                found = list(posting(json.loads(block, strict=False)))
+            except ValueError:
+                continue
+            for p in found:
+                a, b = words(job["title"]), words(html.unescape(str(p.get("title") or "")))
+                if p.get("description") and (len(a & b) * 2 >= min(len(a), len(b)) and a & b or a == b):
+                    return "\n\n".join(plain(s) for s in dict.fromkeys(strings(p)))
+    except Exception as e:
+        print("No description at", host, repr(e)[:120])
+    return None
+
+
 def strings(x):
     if isinstance(x, dict):
         for k, v in x.items():
@@ -374,7 +429,7 @@ def description(job):
             p = json.loads(html.unescape(m[1]))["props"] if m else {}
             return "\n\n".join(dict.fromkeys(plain(s) for s in strings(p.get("job") or p.get("jobPosting") or {}))) or None
         if host.endswith("linkedin.com"):
-            return plain(linkedin_text(job["url"]))
+            return plain(linkedin_text(job["url"])) or company_page(job)
         if host == "news.ycombinator.com":
             return plain(fetch(f"https://hacker-news.firebaseio.com/v0/item/{int(q['id'][0])}.json")["text"])
     except Exception as e:

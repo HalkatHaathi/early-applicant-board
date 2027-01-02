@@ -10,6 +10,7 @@ import { ago, safe, type Marks } from '@/lib/board'
 import { applyLink, type Draft, type Helper } from '@/lib/helper'
 import { cn } from '@/lib/utils'
 import { Empty } from './Jobs'
+import { LinkedInKey } from './LinkedInKey'
 import { Setup } from './Setup'
 
 const LABEL: Record<Draft['status'], [string, string]> = {
@@ -18,7 +19,7 @@ const LABEL: Record<Draft['status'], [string, string]> = {
 const Status = ({ d }: { d: Draft }) => <Badge variant="secondary" className={cn('rounded-md font-normal', LABEL[d.status][1])}>{(d.status === 'working' || d.status === 'queued') && <Loader2 className="animate-spin" />}{LABEL[d.status][0]}</Badge>
 const fail = (e: unknown) => { toast.error((e as Error).message) }
 
-export function Resumes({ helper, id, marks, onApplied }: { helper: Helper; id?: string; marks: Marks; onApplied: (id: string) => void }) {
+export function Resumes({ helper, id, marks, onApplied }: { helper: Helper; id?: string; marks: Marks; onApplied: (j: Draft['job']) => void }) {
   const { state, lost } = helper
   if (!state) return <main className="mx-auto grid max-w-3xl gap-6 px-4 pt-8 md:px-7"><h2 className="text-2xl font-semibold tracking-tight">Resumes</h2><Setup marks={marks} /></main>
   const d = id && state.drafts.find(x => x.id === id)
@@ -33,7 +34,7 @@ export function Resumes({ helper, id, marks, onApplied }: { helper: Helper; id?:
   </main>
 }
 
-function Review({ d, helper, onApplied }: { d: Draft; helper: Helper; onApplied: (id: string) => void }) {
+function Review({ d, helper, onApplied }: { d: Draft; helper: Helper; onApplied: (j: Draft['job']) => void }) {
   const r = d.resume, [jd, setJd] = useState(''), [askText, setAsk] = useState(''), [making, setMaking] = useState(false)
   const initial = () => ({ headline: r?.headline || '', summary: r?.summary || '', bullets: Object.fromEntries(r?.sections.flatMap(s => s.entries.flatMap(e => e.bullets.map(b => [b.source, b.text]))) || []) as Record<string, string> })
   const [v, setV] = useState(initial), busy = d.status === 'queued' || d.status === 'working', dirty = !!r && JSON.stringify(v) !== JSON.stringify(initial())
@@ -66,13 +67,14 @@ function Review({ d, helper, onApplied }: { d: Draft; helper: Helper; onApplied:
         {r && !busy && d.status !== 'review' && <Button variant="outline" onClick={download} disabled={making}>{making ? <Loader2 className="animate-spin" /> : <Download />}Download PDF</Button>}
         {d.status === 'ready' && r && !busy && <Button asChild><a href={safe(link)} target="_blank" rel="noopener" onClick={download} title="Downloads the PDF and opens the application page">{linkText}<ExternalLink /></a></Button>}
         <Button variant="outline" asChild><a href={safe(d.job.url)} target="_blank" rel="noopener">View job<ExternalLink /></a></Button>
-        {d.status === 'ready' && <Button variant="outline" onClick={async () => { try { await act('status', { status: 'applied' }); onApplied(d.id); toast.success('Marked as applied') } catch (e) { fail(e) } }}><Check />I applied</Button>}
+        {d.status === 'ready' && <Button variant="outline" onClick={async () => { try { await act('status', { status: 'applied' }); onApplied(d.job); toast.success('Marked as applied') } catch (e) { fail(e) } }}><Check />I applied</Button>}
         {!busy && <Button variant="ghost" size="icon" aria-label="Delete this tailored resume" title="Delete" onClick={remove}><Trash2 /></Button>}
       </div>
     </div>
     {d.status === 'ready' && !busy && <p className="mt-4 text-sm text-muted-foreground">“{linkText}” downloads this resume as a PDF and opens the application page. When you’ve sent it, press “I applied”.</p>}
     {d.status === 'failed' && <Alert variant="destructive" className="mt-5"><TriangleAlert /><AlertTitle>This one did not finish</AlertTitle><AlertDescription>{d.error}<Button variant="outline" size="sm" className="mt-2 text-foreground" onClick={() => act('again').catch(fail)}>Try again</Button></AlertDescription></Alert>}
     {busy && <p role="status" className="mt-8 flex items-center gap-3"><Loader2 className="size-5 animate-spin text-primary" aria-hidden />{d.status === 'queued' ? 'Waiting for its turn.' : 'Reading the job and tailoring your resume. This usually takes a minute or two, and you can leave this page.'}</p>}
+    {d.status === 'need_jd' && d.job.source === 'LinkedIn' && !helper.state?.mindcase && <section className="mt-6 grid max-w-3xl gap-3 rounded-lg border bg-muted p-4"><h3 className="font-semibold">Skip pasting for LinkedIn jobs</h3><p className="text-muted-foreground">Add the Mindcase key you already use for the board, once. This job and later LinkedIn jobs then load their descriptions by themselves. The key is saved only on this Mac.</p><LinkedInKey helper={helper} onSaved={() => act('again')} /></section>}
     {d.status === 'need_jd' && <form className="mt-6 grid max-w-3xl gap-3" onSubmit={async e => { e.preventDefault(); try { await act('jd', { jd }) } catch (x) { fail(x) } }}><Label htmlFor="jd" className="text-base">Paste the job description</Label><p className="text-muted-foreground">This job’s page can’t be read automatically. Open the job, copy the description and paste it here.</p><Textarea id="jd" value={jd} onChange={e => setJd(e.target.value)} className="min-h-64" /><Button className="justify-self-start" disabled={jd.trim().length < 100}>Tailor resume</Button></form>}
     {r && !busy && d.status !== 'need_jd' && <div className="mt-6 grid gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
       <div className="grid content-start gap-7">

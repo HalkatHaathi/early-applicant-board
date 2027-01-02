@@ -152,7 +152,10 @@ CORE = r"forward.deployed|\bfde\b|\bai\b|\bml\b|machine learning|llm|agent|appli
 SOFT = r"software|full.?stack|back.?end|front.?end|founding engineer|product engineer|solutions? engineer|implementation|deployment|member of technical staff|\bsde\b|\bswe\b|data engineer|python"
 JUNIOR = r"intern\b|internship|new.?grad|graduate|entry.level|junior|associate|early.career|\bsde.?1\b"
 SENIOR = r"senior|\bsr\b|staff|principal|\blead\b|head of|director|manager|\bvp\b|chief|sde.?[234]|architect"
-NOT_ENG = r"\bsales\b|business development|recruit|talent|account exec|sales dev|\bsdr\b|\bbdr\b|marketing|counsel|legal|finance|accountant|office|clinical|nurse|designer|attorney|customer success|mechanical|electrical|manufactur|technician"
+FIRSTJOB = r"intern\b|internship|new.?grad|entry.level|junior|early.career|\bsde.?1\b"  # these win over a senior word in the same title, "associate" does not
+YEARS = (r"(\d{1,2})\s*(?:\+|(?:-|–|to)\s*\d+)?\s*\+?\s*(?:years|yrs)\.?(?:'|’)?\s+(?:of\s+)?(?:[\w/-]+\s+){0,4}?(?:experience|exp\b|building|working|in\b)",
+         r"experience(?:\s+(?:required|level|range|needed))?\s*[:(–-]*\s*(?:minimum|min\.?|at least|of)?\s*(\d{1,2})\s*(?:\+|(?:-|–|to)\s*\d+)?\s*\+?\s*(?:years|yrs)\b")
+NOT_ENG = r"\bgtm\b|partnerships?\b|\bsales\b|business development|recruit|talent|account exec|sales dev|\bsdr\b|\bbdr\b|marketing|counsel|legal|finance|accountant|office|clinical|nurse|designer|attorney|customer success|mechanical|electrical|manufactur|technician"
 INDIA = r"india|bengaluru|bangalore|gurgaon|gurugram|mumbai|delhi|hyderabad|pune|chennai|noida"
 ELSEWHERE = r"\bus\b|\busa\b|u\.s\.|united states|canada|\buk\b|europe|\beu\b|\bemea\b|latam|north america|san francisco|new york|\bnyc\b|brazil|mexico"
 
@@ -162,10 +165,11 @@ def classify(j):
     core = re.search(CORE, t)
     if re.search(NOT_ENG, t) or not (core or re.search(SOFT, t)):
         return None
-    yrs = [int(x) for x in re.findall(r"(\d{1,2})\s*(?:\+|-\s*\d+|–\s*\d+)?\s*(?:years|yrs)(?:'|’)?\s+(?:of\s+)?(?:\w+\s+){0,4}?(?:experience|building|working|in\b)", d)]
+    yrs = [int(x) for r in YEARS for x in re.findall(r, d)] + [int(x) for x in re.findall(r"(\d{1,2})\s*(?:\+|(?:-|–|to)\s*\d+)?\s*\+?\s*(?:years|yrs)\b", t)]
     yrs = min((y for y in yrs if y <= 15), default=None)
     yrs = j["years"] if "years" in j else yrs
     junior, senior = bool(re.search(JUNIOR, t)), bool(re.search(SENIOR, t))
+    junior = junior and not (senior and not re.search(FIRSTJOB, t))
     if re.search(INDIA, loc):
         where = "India"
     elif j["remote"] or "remote" in loc:
@@ -459,7 +463,7 @@ def main():
     if not rows:
         raise SystemExit("no jobs collected, keeping the previous jobs.json: %s" % errors[:5])
     # what the page needs to check company feeds itself while it is open
-    live = dict(rules=dict(CORE=CORE, SOFT=SOFT, JUNIOR=JUNIOR, SENIOR=SENIOR, NOT_ENG=NOT_ENG, INDIA=INDIA, ELSEWHERE=ELSEWHERE),
+    live = dict(rules=dict(CORE=CORE, SOFT=SOFT, JUNIOR=JUNIOR, SENIOR=SENIOR, FIRSTJOB=FIRSTJOB, YEARS1=YEARS[0], YEARS2=YEARS[1], NOT_ENG=NOT_ENG, INDIA=INDIA, ELSEWHERE=ELSEWHERE),
                 feeds=[dict(ats=f[0], slug=f[1], company=comps[s]["name"], batch=comps[s]["batch"],
                             size=comps[s].get("team_size") if comps[s]["id"] else None, about=comps[s].get("one_liner"))
                        for s, f in st["feeds"].items() if f and s in comps])
@@ -472,6 +476,7 @@ def main():
     print(f"linkedin: {len(box['jobs'])} listed, {len(li)} on the board, {len(known)} board jobs with a count, "
           f"{sum(n <= 25 for n in known)} at 25 or fewer, {sum(r.get('was') is not None for r in rows)} changed;",
           [(r["title"][:40], r["company"], r["loc"], r["level"], r["posted"][:10], r.get("applicants")) for r in li[:6]])
+    print(f"linkedin: years known for {sum(r['years'] is not None for r in li)} of {len(li)}, senior {sum(r['level'] == 'Senior' for r in li)}")
     print(json.dumps(meta), len(rows), "jobs;", errors[:8])
 
 

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Toaster } from '@/components/ui/sonner'
-import { ago, checkFeeds, KEY, load, loadJobs, MARKS, passes, START, store, type Data, type Filters, type Job, type Mark, type Marks } from '@/lib/board'
+import { ago, checkFeeds, KEY, load, loadJobs, MARKS, passes, roleOf, START, store, type Data, type Filters, type Job, type Mark, type Marks } from '@/lib/board'
 import { LOCAL, useHelper } from '@/lib/helper'
 import { cn } from '@/lib/utils'
 import { Jobs } from './Jobs'
@@ -72,7 +72,7 @@ export default function App() {
         </div>
       </div>
     </header>
-    {page === 'profile' ? <ProfilePage helper={helper} marks={marks} /> : page === 'resumes' ? <Resumes helper={helper} id={view.split('/')[1]} marks={marks} onApplied={id => setMark(id, { status: 'applied', at: new Date().toISOString() })} />
+    {page === 'profile' ? <ProfilePage helper={helper} marks={marks} /> : page === 'resumes' ? <Resumes helper={helper} id={view.split('/')[1]} marks={marks} onApplied={j => { const at = new Date().toISOString(); new Set([j.id, ...data.jobs.filter(x => roleOf(x) === roleOf(j) && !marks[x.id]?.status).map(x => x.id)]).forEach(id => setMark(id, { status: 'applied', at })) }} />
       : <Jobs {...{ data, failed, f, setF, marks, setMark, tailor, status }} drafts={helper.state?.drafts} />}
     <SetupDialog open={setup} onOpenChange={setSetup} marks={marks} />
     <Toaster position="bottom-center" />

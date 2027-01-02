@@ -11,6 +11,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { ago, type Marks } from '@/lib/board'
 import { OLDEST, type Entry, type Helper, type Profile } from '@/lib/helper'
 import { cn } from '@/lib/utils'
+import { LinkedInKey } from './LinkedInKey'
 import { Setup } from './Setup'
 
 const Shell = ({ children }: { children: React.ReactNode }) => <main className="mx-auto grid max-w-3xl gap-6 px-4 pt-8 pb-24 md:px-7">{children}</main>
@@ -64,7 +65,7 @@ function AddSection({ taken, onAdd }: { taken: string[]; onAdd: (t: string) => v
 }
 
 export function ProfilePage({ helper, marks }: { helper: Helper; marks: Marks }) {
-  const { state, post } = helper, [p, setP] = useState<Profile | null>(null), [dirty, setDirty] = useState(false), [key, setKey] = useState('')
+  const { state, post } = helper, [p, setP] = useState<Profile | null>(null), [dirty, setDirty] = useState(false)
   useEffect(() => { if (!dirty) setP(state?.profile ? structuredClone(state.profile) : null) }, [state?.profile, dirty])
   if (!state) return <Shell><h2 className="text-2xl font-semibold tracking-tight">Profile</h2><Setup marks={marks} /></Shell>
   const added = (id: string) => setTimeout(() => { const el = document.getElementById(id); el?.scrollIntoView({ block: 'center' }); el?.querySelector('input')?.focus({ preventScroll: true }) }, 50)
@@ -102,8 +103,7 @@ export function ProfilePage({ helper, marks }: { helper: Helper; marks: Marks })
         <AddButton onClick={() => { edit(d => { d.skills.push({ group: '', items: [] }) }); added(`skill-${p.skills.length}`) }}>Add skill group</AddButton></CardContent></Card>
     </fieldset>}
     <Card><CardHeader><CardTitle>LinkedIn job descriptions</CardTitle><CardDescription>{state.mindcase ? 'Your Mindcase key is saved on this Mac, so LinkedIn jobs can be tailored without pasting.' : 'Add your Mindcase key and LinkedIn descriptions load by themselves. Without it, you paste each one. The key is saved only on this Mac.'}</CardDescription></CardHeader>
-      <CardContent><form className="flex flex-wrap gap-2" onSubmit={async e => { e.preventDefault(); try { await post('settings', { mindcase: key }); setKey(''); toast.success(key ? 'Key saved on this Mac' : 'Key removed') } catch (x) { toast.error((x as Error).message) } }}>
-        <Input type="password" autoComplete="off" aria-label="Mindcase key" placeholder={state.mindcase ? 'Saved. Leave empty to remove' : 'Mindcase key'} value={key} onChange={e => setKey(e.target.value)} className="max-w-xs" /><Button variant="outline" disabled={!key && !state.mindcase}>{state.mindcase && !key ? 'Remove key' : 'Save key'}</Button></form></CardContent></Card>
+      <CardContent><LinkedInKey helper={helper} /></CardContent></Card>
     {p && <Dialog><DialogTrigger asChild><Button variant="ghost" className="justify-self-start text-destructive">Delete my resume data</Button></DialogTrigger><DialogContent><DialogHeader><DialogTitle>Delete your resume data?</DialogTitle><DialogDescription>This removes your profile, the uploaded file and every tailored resume from this Mac. It can’t be undone.</DialogDescription></DialogHeader>
       <DialogFooter><DialogClose asChild><Button variant="outline">Keep it</Button></DialogClose><DialogClose asChild><Button variant="destructive" onClick={() => { setDirty(false); post('forget', {}).then(() => toast('Resume data deleted'), e => toast.error(e.message)) }}>Delete everything</Button></DialogClose></DialogFooter></DialogContent></Dialog>}
     {dirty && <div className="fixed inset-x-0 bottom-0 z-10 border-t bg-background"><div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3 md:px-7"><p className="flex-1 text-sm">You have unsaved changes.</p><Button variant="outline" onClick={() => setDirty(false)}>Discard</Button><Button onClick={save}>Save profile</Button></div></div>}

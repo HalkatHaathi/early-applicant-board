@@ -13,21 +13,21 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTr
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { ago, BOARDS, countOf, hours, parseCount, passes, safe, short, shownCount, START, type Data, type Filters, type Job, type Mark, type Marks } from '@/lib/board'
+import { ago, BOARDS, countOf, hours, parseCount, passes, roleOf, safe, short, shownCount, START, type Data, type Filters, type Job, type Mark, type Marks } from '@/lib/board'
 import type { Draft } from '@/lib/helper'
 import { cn } from '@/lib/utils'
 
 type SetF = Dispatch<SetStateAction<Filters>>
 const DRAFT: Record<Draft['status'], string> = { queued: 'Waiting to tailor', working: 'Tailoring', need_jd: 'Needs description', review: 'Review resume', ready: 'Resume ready', applied: 'View resume', failed: 'See problem' }
 
-function FilterPanel({ f, setF, counts, prefix }: { f: Filters; setF: SetF; counts: Record<string, number>; prefix: string }) {
+function FilterPanel({ f, setF, counts, totals, prefix }: { f: Filters; setF: SetF; counts: Record<string, number>; totals: Record<string, number>; prefix: string }) {
   const radio = (name: 'where' | 'level', title: string, list: [string, string, string?][]) => <fieldset>
     <legend className="mb-2 text-sm font-semibold">{title}</legend>
     <RadioGroup value={f[name]} onValueChange={v => setF(o => ({ ...o, [name]: v }))} className="gap-0.5">{list.map(([v, t, hint]) => <Label key={v} htmlFor={prefix + name + v} className="items-start gap-2.5 py-1.5 font-normal">
       <RadioGroupItem id={prefix + name + v} value={v} className="mt-px bg-background" /><span className="leading-snug">{t}{hint && <span className="block text-[13px] text-muted-foreground">{hint}</span>}</span></Label>)}</RadioGroup></fieldset>
   return <div className="grid gap-6">
     <fieldset><legend className="mb-2 text-sm font-semibold">Job board</legend>
-      {BOARDS.map(b => <Label key={b} htmlFor={prefix + b} className="gap-2.5 py-1.5 font-normal"><Checkbox id={prefix + b} className="bg-background" checked={!f.off.includes(b)} onCheckedChange={on => setF(o => ({ ...o, off: on ? o.off.filter(x => x !== b) : [...o.off, b] }))} /><span className="flex-1">{b}</span><span className="text-[13px] text-muted-foreground">{counts[b] || 0}</span></Label>)}
+      {BOARDS.map(b => <Label key={b} htmlFor={prefix + b} className="gap-2.5 py-1.5 font-normal"><Checkbox id={prefix + b} className="bg-background" checked={!f.off.includes(b)} onCheckedChange={on => setF(o => ({ ...o, off: on ? o.off.filter(x => x !== b) : [...o.off, b] }))} /><span className="flex-1">{b}</span><span className="text-[13px] text-muted-foreground" title="Jobs that match your other filters, out of all jobs from this board">{counts[b] || 0} of {totals[b] || 0}</span></Label>)}
       <Separator className="my-2" />
       <Label htmlFor={prefix + 'yc'} className="gap-2.5 py-1.5 font-normal"><Checkbox id={prefix + 'yc'} className="bg-background" checked={f.yc} onCheckedChange={on => setF(o => ({ ...o, yc: !!on }))} />YC startups only</Label></fieldset>
     {radio('where', 'Where', [['me', 'Open to you', 'India, remote, or abroad with a visa route'], ['open', 'India or remote'], ['India', 'India'], ['all', 'Anywhere']])}
@@ -38,7 +38,7 @@ function FilterPanel({ f, setF, counts, prefix }: { f: Filters; setF: SetF; coun
   </div>
 }
 
-function Row({ j, m, draft, setMark, move, tailor }: { j: Job; m?: Mark; draft?: Draft; setMark: (id: string, p: Mark) => void; move: (j: Job, s: Mark['status']) => void; tailor: (j: Job) => void }) {
+function Row({ j, others, m, draft, setMark, move, tailor }: { j: Job; others: Job[]; m?: Mark; draft?: Draft; setMark: (id: string, p: Mark) => void; move: (j: Job, s: Mark['status']) => void; tailor: (j: Job) => void }) {
   const h = hours(j), n = countOf(j, m), shown = shownCount(j, m), good = 'bg-good text-good-foreground'
   const tag = (t: string, c = '') => <Badge variant="secondary" className={cn('rounded-md font-normal', c)}>{t}</Badge>
   const note = (el: HTMLInputElement) => {
@@ -57,19 +57,20 @@ function Row({ j, m, draft, setMark, move, tailor }: { j: Job; m?: Mark; draft?:
         {j.live && tag('Just found', 'bg-hot text-hot-foreground')}{n != null && n <= 25 && tag('Few applicants', good)}{j.years === 0 && tag('New grads OK', good)}{!!j.years && tag(`${j.years}+ years`)}
         {j.visa === 'open' && tag('No US visa needed', good)}{j.visa === 'yes' && tag('Sponsors visas', good)}{j.visa === 'no' && j.where !== 'India' && tag('US work rights needed')}{j.where === 'Remote, region limits' && tag('Remote in some regions')}{j.pay && tag(j.pay)}{tag(j.source)}{tag(`Fit ${j.fit}/100`)}
       </div>
+      {others.length > 0 && <details className="mt-1.5 text-sm"><summary className="w-fit cursor-pointer text-muted-foreground hover:text-foreground">Posted {others.length + 1} times</summary><ul className="mt-1 grid gap-1">{others.map(o => <li key={o.id}><a href={safe(o.url)} target="_blank" rel="noopener" className="text-primary underline underline-offset-4">{o.loc || o.source}</a><span className="text-muted-foreground">, {short(hours(o))} ago{o.applicants != null && `, ${shownCount(o).toLowerCase()} applicants`}</span></li>)}</ul></details>}
       {j.reposted && <p className="mt-1.5 text-sm text-destructive">Older than it looks: first listed on YC around {new Date(j.reposted).toLocaleDateString([], { month: 'short', year: 'numeric' })}</p>}
     </div>
     <div className="col-start-2 flex flex-col items-start gap-2 lg:col-start-3 lg:items-end">
-      <div className="flex flex-wrap gap-2">
-        {draft ? <Button size="sm" variant={draft.status === 'review' || draft.status === 'need_jd' ? 'default' : 'outline'} asChild><a href={'#resumes/' + j.id} aria-label={`${DRAFT[draft.status]} for ${j.title} at ${j.company}`}>{DRAFT[draft.status]}</a></Button>
-          : <Button size="sm" variant="outline" onClick={() => tailor(j)} aria-label={`Tailor resume for ${j.title} at ${j.company}`}><Sparkles />Tailor resume</Button>}
+      <div className="flex flex-wrap gap-1.5 sm:gap-2">
+        {draft ? <Button size="sm" variant={draft.status === 'review' || draft.status === 'need_jd' ? 'default' : 'outline'} asChild><a href={'#resumes/' + draft.id} aria-label={`${DRAFT[draft.status]} for ${j.title} at ${j.company}`}>{DRAFT[draft.status]}</a></Button>
+          : <Button size="sm" variant="outline" onClick={() => tailor(j)} aria-label={`Tailor resume for ${j.title} at ${j.company}`}><Sparkles className="hidden sm:block" />Tailor resume</Button>}
         <Button size="sm" variant={m?.status === 'applied' ? 'secondary' : 'outline'} onClick={() => move(j, m?.status === 'applied' ? null : 'applied')} aria-label={`${m?.status === 'applied' ? 'Move back to To apply' : 'Mark applied'}: ${j.title} at ${j.company}`}><Check />{m?.status === 'applied' ? 'Applied' : 'Mark applied'}</Button>
         <Button size="icon-sm" variant={m?.status === 'skip' ? 'secondary' : 'ghost'} onClick={() => move(j, m?.status === 'skip' ? null : 'skip')} title={m?.status === 'skip' ? 'Move back' : 'Skip'} aria-label={`${m?.status === 'skip' ? 'Move back to To apply' : 'Skip'}: ${j.title} at ${j.company}`}>{m?.status === 'skip' ? <Check /> : <X />}</Button>
       </div>
       <Label className="gap-2 font-normal text-muted-foreground">Applicants<Input key={shown} defaultValue={shown} placeholder="Unknown" title="Type a number or paste LinkedIn’s wording" autoComplete="off" onBlur={e => note(e.target)} onKeyDown={e => e.key === 'Enter' && e.currentTarget.blur()} className="h-8 w-24 bg-background text-right text-foreground" /></Label>
-      <p className="flex flex-wrap gap-x-3 text-[13px] text-muted-foreground">
+      <p className="flex flex-wrap items-center gap-x-3 text-[13px] text-muted-foreground">
         {m?.countAt ? <span>You noted {ago(m.countAt)}{m.was && `, was ${m.was.label}`}</span> : j.countAt && <span>Counted {ago(j.countAt)}{j.was != null && `, was ${j.was}`}</span>}
-        <a href={j.linkedin ? safe(j.linkedin) : 'https://www.linkedin.com/jobs/search/?sortBy=DD&keywords=' + encodeURIComponent(j.company + ' ' + j.title)} target="_blank" rel="noopener" className="inline-flex items-center gap-1 text-primary underline underline-offset-4">{j.linkedin ? 'Open on LinkedIn' : 'Find on LinkedIn'}<ExternalLink className="size-3" aria-hidden /></a></p>
+        <a href={j.linkedin ? safe(j.linkedin) : 'https://www.linkedin.com/jobs/search/?sortBy=DD&keywords=' + encodeURIComponent(j.company + ' ' + j.title)} target="_blank" rel="noopener" className="inline-flex items-center gap-1 py-1.5 text-primary underline underline-offset-4 lg:py-0">{j.linkedin ? 'Open on LinkedIn' : 'Find on LinkedIn'}<ExternalLink className="size-3" aria-hidden /></a></p>
     </div>
   </article>
 }
@@ -78,29 +79,34 @@ export function Jobs({ data, failed, f, setF, marks, setMark, tailor, drafts, st
   const [limit, setLimit] = useState(50), change: SetF = v => { setLimit(50); setF(v) }
   const byId = useMemo(() => new Map(drafts?.map(d => [d.id, d])), [drafts])
   const inTab = (j: Job, t: string) => t === 'todo' ? !marks[j.id]?.status : marks[j.id]?.status === t
-  const { rows, tabs, counts } = useMemo(() => {
-    const hit = data.jobs.filter(j => passes(j, f)), rows = hit.filter(j => inTab(j, f.show)).sort((a, b) => +new Date(b.posted) - +new Date(a.posted)), counts: Record<string, number> = {}
-    if (f.sort === 'fit') rows.sort((a, b) => b.fit - a.fit)
-    if (f.sort === 'few') rows.sort((a, b) => (countOf(a, marks[a.id]) ?? 1e9) - (countOf(b, marks[b.id]) ?? 1e9))
-    for (const j of data.jobs) if (passes(j, f, true) && inTab(j, f.show)) counts[j.source] = (counts[j.source] || 0) + 1
-    return { rows, counts, tabs: Object.fromEntries(['todo', 'applied', 'skip'].map(t => [t, hit.filter(j => inTab(j, t)).length])) }
+  const totals = useMemo(() => { const n: Record<string, number> = {}, seen = new Set<string>(); for (const j of data.jobs) { const k = j.source + roleOf(j); if (!seen.has(k)) { seen.add(k); n[j.source] = (n[j.source] || 0) + 1 } } return n }, [data.jobs])
+  const { rows, groupOf, tabs, counts } = useMemo(() => {
+    const hit = data.jobs.filter(j => passes(j, f)), all = hit.filter(j => inTab(j, f.show)).sort((a, b) => +new Date(b.posted) - +new Date(a.posted)), counts: Record<string, number> = {}
+    if (f.sort === 'fit') all.sort((a, b) => b.fit - a.fit)
+    if (f.sort === 'few') all.sort((a, b) => (countOf(a, marks[a.id]) ?? 1e9) - (countOf(b, marks[b.id]) ?? 1e9))
+    const seen = new Set<string>()
+    for (const j of data.jobs) if (passes(j, f, true) && inTab(j, f.show) && !seen.has(j.source + roleOf(j))) { seen.add(j.source + roleOf(j)); counts[j.source] = (counts[j.source] || 0) + 1 }
+    const groupOf = new Map<string, Job[]>()
+    for (const j of all) { const k = roleOf(j), g = groupOf.get(k); if (g) g.push(j); else groupOf.set(k, [j]) }
+    return { rows: [...groupOf.values()].map(g => g[0]), groupOf, counts, tabs: Object.fromEntries(['todo', 'applied', 'skip'].map(t => [t, new Set(hit.filter(j => inTab(j, t)).map(roleOf)).size])) }
   }, [data.jobs, f, marks])
   const move = (j: Job, s: Mark['status']) => {
-    const before = marks[j.id]?.status ?? null; setMark(j.id, { status: s, at: new Date().toISOString() })
-    toast(`${j.title} ${s === 'applied' ? 'marked as applied' : s === 'skip' ? 'skipped' : 'moved back to To apply'}`, { action: { label: 'Undo', onClick: () => setMark(j.id, { status: before }) } })
+    const group = (groupOf.get(roleOf(j)) || [j]).map(x => [x.id, marks[x.id]?.status ?? null] as const), at = new Date().toISOString()
+    group.forEach(([id]) => setMark(id, { status: s, at }))
+    toast(`${j.title} ${s === 'applied' ? 'marked as applied' : s === 'skip' ? 'skipped' : 'moved back to To apply'}`, { action: { label: 'Undo', onClick: () => group.forEach(([id, before]) => setMark(id, { status: before })) } })
   }
   const active = f.off.length + (f.yc ? 1 : 0) + (['where', 'level', 'age'] as const).filter(k => f[k] !== START[k]).length
   const shown = rows.slice(0, limit), groups: [string, number, number][] = f.sort === 'new' ? [['Last 24 hours', 0, 24], ['This week', 24, 168], ['Earlier', 168, 1e9]] : [['', 0, 1e9]]
-  const row = (j: Job) => <Row key={j.id} j={j} m={marks[j.id]} draft={byId.get(j.id)} {...{ setMark, move, tailor }} />
+  const row = (j: Job) => <Row key={j.id} j={j} others={groupOf.get(roleOf(j))!.slice(1)} m={marks[j.id]} draft={groupOf.get(roleOf(j))!.map(x => byId.get(x.id)).find(Boolean)} {...{ setMark, move, tailor }} />
   const empty = { todo: ['No jobs match these filters', 'Try a longer period, another place or more job boards.'], applied: ['Nothing marked as applied here', 'Press “Mark applied” on a job and it moves to this tab.'], skip: ['Nothing skipped here', 'Jobs you skip move to this tab, so you can bring them back.'] }[f.show]!
   return <div className="mx-auto grid max-w-[1360px] lg:grid-cols-[272px_minmax(0,1fr)]">
-    <aside className="sticky top-[57px] hidden h-[calc(100dvh-57px)] overflow-y-auto bg-muted px-7 py-6 [scrollbar-width:thin] lg:block"><FilterPanel f={f} setF={change} counts={counts} prefix="d-" /></aside>
+    <aside className="sticky top-[57px] hidden h-[calc(100dvh-57px)] overflow-y-auto bg-muted px-7 py-6 [scrollbar-width:thin] lg:block"><FilterPanel f={f} setF={change} counts={counts} totals={totals} prefix="d-" /></aside>
     <main className="min-w-0 px-4 pt-5 pb-20 md:px-7">
       <p className="mb-3 text-[13px] text-muted-foreground lg:hidden">{status}</p>
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative w-full flex-1 basis-full md:basis-0"><Search className="pointer-events-none absolute top-3 left-3 size-4 text-muted-foreground" aria-hidden /><Input type="search" aria-label="Search jobs" placeholder="Search company, title or place" value={f.q} onChange={e => change(o => ({ ...o, q: e.target.value }))} className="h-10 pl-9" /></div>
         <Sheet><SheetTrigger asChild><Button variant="outline" size="lg" className="lg:hidden"><ListFilter />Filters{active > 0 && <span className="rounded-full bg-primary px-1.5 text-xs leading-5 text-primary-foreground">{active}</span>}</Button></SheetTrigger>
-          <SheetContent side="left" className="overflow-y-auto"><SheetHeader><SheetTitle>Filters</SheetTitle><SheetDescription className="sr-only">Choose which jobs to show</SheetDescription></SheetHeader><div className="px-4 pb-8"><FilterPanel f={f} setF={change} counts={counts} prefix="m-" /></div></SheetContent></Sheet>
+          <SheetContent side="left" className="overflow-y-auto"><SheetHeader><SheetTitle>Filters</SheetTitle><SheetDescription className="sr-only">Choose which jobs to show</SheetDescription></SheetHeader><div className="px-4 pb-8"><FilterPanel f={f} setF={change} counts={counts} totals={totals} prefix="m-" /></div></SheetContent></Sheet>
         <Select value={f.sort} onValueChange={v => change(o => ({ ...o, sort: v }))}><SelectTrigger aria-label="Sort by" className="h-10! min-w-44"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="new">Newest first</SelectItem><SelectItem value="few">Fewest applicants</SelectItem><SelectItem value="fit">Best fit</SelectItem></SelectContent></Select>
       </div>
       <Tabs value={f.show} onValueChange={v => change(o => ({ ...o, show: v }))} className="mt-4"><TabsList>{[['todo', 'To apply'], ['applied', 'Applied'], ['skip', 'Skipped']].map(([v, t]) => <TabsTrigger key={v} value={v} className="px-3">{t}<span className="text-muted-foreground">{tabs[v]}</span></TabsTrigger>)}</TabsList></Tabs>
